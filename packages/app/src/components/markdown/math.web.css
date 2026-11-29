@@ -1,0 +1,7 @@
+.enrm-text .katex-display {
+  /* The surrounding Markdown paragraph owns the block gap. Keep the entire
+     equation reachable when the display scrolls inside a narrow column. */
+  margin: 0;
+  min-width: 100%;
+  width: max-content;
+}

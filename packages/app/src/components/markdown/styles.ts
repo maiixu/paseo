@@ -65,6 +65,19 @@ export function createMarkdownStyles(
         },
       },
       link: { color: theme.colors.accentBright, underline: false },
+      ...(isWeb
+        ? {
+            inlineMath: { color: "inherit" },
+            math: {
+              color: paragraph.color,
+              fontSize,
+              backgroundColor: "transparent",
+              padding: 4,
+              marginTop: 0,
+              marginBottom: 0,
+            },
+          }
+        : {}),
       linkVariants: {
         "^(?!https?://).+": {
           color: theme.colors.accentBright,

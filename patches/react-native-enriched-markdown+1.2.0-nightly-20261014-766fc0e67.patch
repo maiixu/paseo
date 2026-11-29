@@ -1223,10 +1223,10 @@ index 0000000..c04179d
 +//# sourceMappingURL=MarkdownRenderers.js.map
 \ No newline at end of file
 diff --git a/node_modules/react-native-enriched-markdown/lib/module/web/EnrichedMarkdownText.js b/node_modules/react-native-enriched-markdown/lib/module/web/EnrichedMarkdownText.js
-index 2cf2708..8581623 100644
+index 2cf2708..161ea64 100644
 --- a/node_modules/react-native-enriched-markdown/lib/module/web/EnrichedMarkdownText.js
 +++ b/node_modules/react-native-enriched-markdown/lib/module/web/EnrichedMarkdownText.js
-@@ -3,7 +3,7 @@
+@@ -3,11 +3,11 @@
  import { useState, useEffect, useMemo, useRef } from 'react';
  import { normalizeMarkdownStyle } from "../normalizeMarkdownStyle.web.js";
  import { zeroTrailingMargins, parseErrorFallbackStyle, buildStyles } from "./styles.js";
@@ -1235,6 +1235,11 @@ index 2cf2708..8581623 100644
  import { recognizeTextLinks } from "./recognizeTextLinks.js";
  import { RenderNode } from "./renderers/index.js";
  import { indexTaskItems, markInlineImages } from "./utils.js";
+-import { loadKaTeX } from "./katex.js";
++import katex from 'katex';
+ import { ENRM_TEXT_CLASS, ENRM_SELECTION_BG_VAR } from "./globalStyles.js";
+ import { filterNativeOnlyProps } from "./nativeProps.js";
+ import { jsx as _jsx } from "react/jsx-runtime";
 @@ -16,6 +16,7 @@ export const EnrichedMarkdownText = ({
    markdownStyle = {},
    md4cFlags = {},
@@ -1243,16 +1248,17 @@ index 2cf2708..8581623 100644
    onLinkPress,
    onLinkLongPress,
    onImagePress,
-@@ -31,7 +32,7 @@ export const EnrichedMarkdownText = ({
+@@ -31,8 +32,7 @@ export const EnrichedMarkdownText = ({
    ...rest
  }) => {
    const normalizedStyle = useMemo(() => normalizeMarkdownStyle(markdownStyle), [markdownStyle]);
 -  const [ast, setAst] = useState(null);
+-  const [katex, setKatex] = useState(null);
 +  const [parsed, setParsed] = useState(null);
-   const [katex, setKatex] = useState(null);
    const [parseError, setParseError] = useState(false);
    const {
-@@ -50,7 +51,39 @@ export const EnrichedMarkdownText = ({
+     underline = false,
+@@ -50,10 +50,41 @@ export const EnrichedMarkdownText = ({
    linkRecognitionRef.current = linkRecognition;
    const textLinkKey = linkRecognition?.text?.toString() ?? null;
    const inlineCodeLinkKey = linkRecognition?.inlineCode?.toString() ?? null;
@@ -1288,14 +1294,25 @@ index 2cf2708..8581623 100644
 +    // eslint-disable-next-line react-hooks/exhaustive-deps
 +  }, [markdown, underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, preserveBlankLines, admonitions, textLinkKey, inlineCodeLinkKey, parsed]);
    useEffect(() => {
-+    if (immediate && (!latexMath || katex)) return;
++    if (immediate) return;
      let cancelled = false;
-     const katexPromise = latexMath ? loadKaTeX() : Promise.resolve(null);
-     Promise.all([parseMarkdown(markdown, {
-@@ -68,7 +101,10 @@ export const EnrichedMarkdownText = ({
+-    const katexPromise = latexMath ? loadKaTeX() : Promise.resolve(null);
+-    Promise.all([parseMarkdown(markdown, {
++    parseMarkdown(markdown, {
+       underline,
+       latexMath,
+       superscript,
+@@ -62,13 +93,15 @@ export const EnrichedMarkdownText = ({
+       hardSoftBreaks,
+       preserveBlankLines,
+       admonitions
+-    }), katexPromise]).then(([result, katexInstance]) => {
++    }).then(result => {
+       if (!cancelled) {
+         indexTaskItems(result);
          markInlineImages(result);
          setParseError(false);
-         setKatex(katexInstance);
+-        setKatex(katexInstance);
 -        setAst(recognizeTextLinks(result, linkRecognitionRef.current?.text, linkRecognitionRef.current?.inlineCode));
 +        setParsed({
 +          markdown,
@@ -1304,24 +1321,24 @@ index 2cf2708..8581623 100644
        }
      }).catch(error => {
        if (!cancelled) {
-@@ -76,14 +112,14 @@ export const EnrichedMarkdownText = ({
+@@ -76,14 +109,13 @@ export const EnrichedMarkdownText = ({
            console.error('[EnrichedMarkdownText] Parse failed:', error);
          }
          setParseError(true);
 -        setAst(null);
+-        setKatex(null);
 +        setParsed(null);
-         setKatex(null);
        }
      });
      return () => {
        cancelled = true;
      };
 -  }, [markdown, underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, preserveBlankLines, admonitions, textLinkKey, inlineCodeLinkKey]);
-+  }, [markdown, underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, preserveBlankLines, admonitions, textLinkKey, inlineCodeLinkKey, immediate, katex]);
++  }, [markdown, underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, preserveBlankLines, admonitions, textLinkKey, inlineCodeLinkKey, immediate]);
    const callbacks = useMemo(() => ({
      onLinkPress,
      onLinkLongPress,
-@@ -93,8 +129,9 @@ export const EnrichedMarkdownText = ({
+@@ -93,8 +125,9 @@ export const EnrichedMarkdownText = ({
    }), [onLinkPress, onLinkLongPress, onImagePress, onTaskListItemPress, onCodeBlockPress]);
    const capabilities = useMemo(() => ({
      katex,
@@ -1329,11 +1346,11 @@ index 2cf2708..8581623 100644
 -  }), [katex, enableTaskListItemToggle]);
 +    enableTaskListItemToggle,
 +    renderers
-+  }), [katex, enableTaskListItemToggle, renderers]);
++  }), [enableTaskListItemToggle, renderers]);
    const lastChildStyle = useMemo(() => allowTrailingMargin ? normalizedStyle : zeroTrailingMargins(normalizedStyle), [normalizedStyle, allowTrailingMargin]);
    const styles = useMemo(() => buildStyles(normalizedStyle), [normalizedStyle]);
    const lastChildStyles = useMemo(() => buildStyles(lastChildStyle), [lastChildStyle]);
-@@ -110,7 +147,8 @@ export const EnrichedMarkdownText = ({
+@@ -110,7 +143,8 @@ export const EnrichedMarkdownText = ({
      } : null)
    }), [containerStyle, selectable, selectionColor]);
    const domProps = filterNativeOnlyProps(rest);
@@ -1343,7 +1360,7 @@ index 2cf2708..8581623 100644
      return /*#__PURE__*/_jsx("div", {
        className: ENRM_TEXT_CLASS,
        style: wrapperStyle,
-@@ -123,10 +161,10 @@ export const EnrichedMarkdownText = ({
+@@ -123,10 +157,10 @@ export const EnrichedMarkdownText = ({
        })
      });
    }
@@ -2263,10 +2280,10 @@ index 9df94ed..c726533 100644
  
  export interface LinkLongPressEvent {
 diff --git a/node_modules/react-native-enriched-markdown/src/web/EnrichedMarkdownText.tsx b/node_modules/react-native-enriched-markdown/src/web/EnrichedMarkdownText.tsx
-index 08dc7df..11fbd16 100644
+index 08dc7df..39501b1 100644
 --- a/node_modules/react-native-enriched-markdown/src/web/EnrichedMarkdownText.tsx
 +++ b/node_modules/react-native-enriched-markdown/src/web/EnrichedMarkdownText.tsx
-@@ -12,7 +12,7 @@ import {
+@@ -12,12 +12,11 @@ import {
    parseErrorFallbackStyle,
    buildStyles,
  } from './styles';
@@ -2275,7 +2292,13 @@ index 08dc7df..11fbd16 100644
  import { recognizeTextLinks } from './recognizeTextLinks';
  import { RenderNode } from './renderers';
  import type { ASTNode, RendererCallbacks, RenderCapabilities } from './types';
-@@ -27,6 +27,7 @@ export const EnrichedMarkdownText = ({
+ import { indexTaskItems, markInlineImages } from './utils';
+-import { loadKaTeX } from './katex';
+-import type { KaTeXInstance } from './katex';
++import katex from 'katex';
+ import { ENRM_TEXT_CLASS, ENRM_SELECTION_BG_VAR } from './globalStyles';
+ import { filterNativeOnlyProps } from './nativeProps';
+@@ -27,6 +26,7 @@ export const EnrichedMarkdownText = ({
    markdownStyle = {},
    md4cFlags = {},
    linkRecognition,
@@ -2283,35 +2306,46 @@ index 08dc7df..11fbd16 100644
    onLinkPress,
    onLinkLongPress,
    onImagePress,
-@@ -46,7 +47,10 @@ export const EnrichedMarkdownText = ({
+@@ -46,8 +46,10 @@ export const EnrichedMarkdownText = ({
      [markdownStyle]
    );
  
 -  const [ast, setAst] = useState<ASTNode | null>(null);
+-  const [katex, setKatex] = useState<KaTeXInstance | null>(null);
 +  const [parsed, setParsed] = useState<{
 +    ast: ASTNode;
 +    markdown: string;
 +  } | null>(null);
-   const [katex, setKatex] = useState<KaTeXInstance | null>(null);
    const [parseError, setParseError] = useState<boolean>(false);
  
-@@ -67,7 +71,53 @@ export const EnrichedMarkdownText = ({
+   const {
+@@ -67,13 +69,11 @@ export const EnrichedMarkdownText = ({
    const textLinkKey = linkRecognition?.text?.toString() ?? null;
    const inlineCodeLinkKey = linkRecognition?.inlineCode?.toString() ?? null;
  
+-  useEffect(() => {
+-    let cancelled = false;
+-
+-    const katexPromise = latexMath ? loadKaTeX() : Promise.resolve(null);
+-
+-    Promise.all([
+-      parseMarkdown(markdown, {
 +  // Once WASM is ready, new/virtualized rows must have their text on the first
 +  // commit. An effect-only parse briefly measures an empty row and moves readers.
 +  const immediate = useMemo(() => {
 +    try {
 +      const result = parseMarkdownSync(markdown, {
-+        underline,
-+        latexMath,
-+        superscript,
-+        subscript,
-+        highlight,
-+        hardSoftBreaks,
-+        preserveBlankLines,
-+        admonitions,
+         underline,
+         latexMath,
+         superscript,
+@@ -82,23 +82,66 @@ export const EnrichedMarkdownText = ({
+         hardSoftBreaks,
+         preserveBlankLines,
+         admonitions,
+-      }),
+-      katexPromise,
+-    ])
+-      .then(([result, katexInstance]) => {
 +      });
 +      if (!result) return null;
 +      indexTaskItems(result);
@@ -2344,15 +2378,27 @@ index 08dc7df..11fbd16 100644
 +    parsed,
 +  ]);
 +
-   useEffect(() => {
-+    if (immediate && (!latexMath || katex)) return;
-     let cancelled = false;
- 
-     const katexPromise = latexMath ? loadKaTeX() : Promise.resolve(null);
-@@ -92,13 +142,14 @@ export const EnrichedMarkdownText = ({
++  useEffect(() => {
++    if (immediate) return;
++    let cancelled = false;
++
++    parseMarkdown(markdown, {
++      underline,
++      latexMath,
++      superscript,
++      subscript,
++      highlight,
++      hardSoftBreaks,
++      preserveBlankLines,
++      admonitions,
++    })
++      .then((result) => {
+         if (!cancelled) {
+           indexTaskItems(result);
+           markInlineImages(result);
  
            setParseError(false);
-           setKatex(katexInstance);
+-          setKatex(katexInstance);
 -          setAst(
 -            recognizeTextLinks(
 +          setParsed({
@@ -2368,36 +2414,35 @@ index 08dc7df..11fbd16 100644
          }
        })
        .catch((error) => {
-@@ -108,7 +159,7 @@ export const EnrichedMarkdownText = ({
+@@ -108,7 +151,6 @@ export const EnrichedMarkdownText = ({
            }
  
            setParseError(true);
 -          setAst(null);
+-          setKatex(null);
 +          setParsed(null);
-           setKatex(null);
          }
        });
-@@ -128,6 +179,8 @@ export const EnrichedMarkdownText = ({
+@@ -128,6 +170,7 @@ export const EnrichedMarkdownText = ({
      admonitions,
      textLinkKey,
      inlineCodeLinkKey,
 +    immediate,
-+    katex,
    ]);
  
    const callbacks = useMemo<RendererCallbacks>(
-@@ -148,8 +201,8 @@ export const EnrichedMarkdownText = ({
+@@ -148,8 +191,8 @@ export const EnrichedMarkdownText = ({
    );
  
    const capabilities = useMemo<RenderCapabilities>(
 -    () => ({ katex, enableTaskListItemToggle }),
 -    [katex, enableTaskListItemToggle]
 +    () => ({ katex, enableTaskListItemToggle, renderers }),
-+    [katex, enableTaskListItemToggle, renderers]
++    [enableTaskListItemToggle, renderers]
    );
  
    const lastChildStyle = useMemo(
-@@ -182,7 +235,8 @@ export const EnrichedMarkdownText = ({
+@@ -182,7 +225,8 @@ export const EnrichedMarkdownText = ({
  
    const domProps = filterNativeOnlyProps(rest);
  
@@ -2407,7 +2452,7 @@ index 08dc7df..11fbd16 100644
      return (
        <div
          className={ENRM_TEXT_CLASS}
-@@ -196,13 +250,12 @@ export const EnrichedMarkdownText = ({
+@@ -196,13 +240,12 @@ export const EnrichedMarkdownText = ({
      );
    }
  
@@ -3996,3 +4041,29 @@ diff --git a/node_modules/react-native-enriched-markdown/lib/module/web/utils.js
 +}
  //# sourceMappingURL=utils.js.map
 \ No newline at end of file
+diff --git a/node_modules/react-native-enriched-markdown/src/web/renderers/KaTeXRenderer.tsx b/node_modules/react-native-enriched-markdown/src/web/renderers/KaTeXRenderer.tsx
+index 2cdd48b..428d5ec 100644
+--- a/node_modules/react-native-enriched-markdown/src/web/renderers/KaTeXRenderer.tsx
++++ b/node_modules/react-native-enriched-markdown/src/web/renderers/KaTeXRenderer.tsx
+@@ -19,7 +19,7 @@ export function KaTeXRenderer({
+   const html = useMemo(() => {
+     if (!katex) return null;
+     return katex.renderToString(content, {
+-      output: 'mathml',
++      output: 'htmlAndMathml',
+       displayMode,
+       throwOnError: false,
+       trust: false,
+diff --git a/node_modules/react-native-enriched-markdown/lib/module/web/renderers/KaTeXRenderer.js b/node_modules/react-native-enriched-markdown/lib/module/web/renderers/KaTeXRenderer.js
+index 42eedd3..b752d64 100644
+--- a/node_modules/react-native-enriched-markdown/lib/module/web/renderers/KaTeXRenderer.js
++++ b/node_modules/react-native-enriched-markdown/lib/module/web/renderers/KaTeXRenderer.js
+@@ -12,7 +12,7 @@ export function KaTeXRenderer({
+   const html = useMemo(() => {
+     if (!katex) return null;
+     return katex.renderToString(content, {
+-      output: 'mathml',
++      output: 'htmlAndMathml',
+       displayMode,
+       throwOnError: false,
+       trust: false

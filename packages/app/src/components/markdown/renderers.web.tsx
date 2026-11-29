@@ -1,3 +1,4 @@
+import "./math.web.css";
 import { Text } from "react-native";
 import { forwardRef, useCallback, useMemo, useState, type ComponentProps } from "react";
 import type {

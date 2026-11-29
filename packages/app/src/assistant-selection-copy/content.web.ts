@@ -27,6 +27,7 @@ const messageRowSelector = (messageId: string) => `[data-message-id="${CSS.escap
 const CODE_BLOCK_SELECTOR = `pre, [${MARKDOWN_COPY_TAG_ATTRIBUTE}="pre"]`;
 const CODE_REGION_SELECTOR = `${CODE_BLOCK_SELECTOR}, code, [${MARKDOWN_COPY_TAG_ATTRIBUTE}="code"]`;
 const IMAGE_FRAME_SELECTOR = `img, [${MARKDOWN_COPY_TAG_ATTRIBUTE}="img"]`;
+const RENDERED_MATH_SELECTOR = '[role="math"]:has(> .katex, > .katex-display)';
 
 const SEMANTIC_TAGS =
   "p,blockquote,br,code,pre,h1,h2,h3,h4,h5,h6,hr,img,li,ol,ul,strong,em,s,del,table,thead,tbody,tr,th,td";
@@ -127,7 +128,7 @@ export function createAssistantSelectionClipboardContent(
     return null;
   }
 
-  const range = startAfterImageFrame(selection.getRangeAt(0));
+  const range = includeSelectedEquations(startAfterImageFrame(selection.getRangeAt(0)));
   const parts = selectedMessageParts(range)?.filter((part) => selectsContent(part.range));
   if (!parts?.length) {
     return null;
@@ -156,6 +157,20 @@ export function createAssistantSelectionClipboardContent(
   const plainText = plainTurndown.turndown(container).trim();
   const content = createSelectionClipboardContent(markdown, plainText);
   return { ...content, html: flattenClipboardListMarkup(content.html) };
+}
+
+// A visual selection can land between generated glyphs. Copy the TeX for the
+// whole equation so the result includes operators, subscripts and delimiters.
+function includeSelectedEquations(range: Range): Range {
+  const equationAt = (node: Node) =>
+    (node instanceof Element ? node : node.parentElement)?.closest(RENDERED_MATH_SELECTOR);
+  const start = equationAt(range.startContainer);
+  const end = equationAt(range.endContainer);
+  if (!start && !end) return range;
+  const expanded = range.cloneRange();
+  if (start) expanded.setStartBefore(start);
+  if (end) expanded.setEndAfter(end);
+  return expanded;
 }
 
 /**
@@ -629,10 +644,25 @@ function selectedMessageParts(range: Range): SelectedMessagePart[] | null {
   });
 }
 
+function restoreEquationSource(container: HTMLElement): void {
+  for (const equation of container.querySelectorAll(RENDERED_MATH_SELECTOR)) {
+    const tex = equation.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+    if (!tex) continue;
+    if (equation.querySelector(":scope > .katex-display")) {
+      const paragraph = document.createElement("p");
+      paragraph.textContent = `$$${tex.trim()}$$`;
+      equation.replaceWith(paragraph);
+    } else {
+      equation.replaceWith(`$${tex}$`);
+    }
+  }
+}
+
 function restoreMarkdownElements(container: HTMLElement): void {
   for (const ignored of container.querySelectorAll(`[${MARKDOWN_COPY_IGNORE_ATTRIBUTE}]`)) {
     ignored.remove();
   }
+  restoreEquationSource(container);
 
   const marked = Array.from(container.querySelectorAll(`[${MARKDOWN_COPY_TAG_ATTRIBUTE}]`));
   for (const element of marked.toReversed()) {

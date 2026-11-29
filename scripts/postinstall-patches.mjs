@@ -1,6 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 // In CI we often install a single workspace (e.g. server/relay/website). Only apply patches
 // when the patched dependency is actually present.
@@ -147,7 +148,20 @@ for (const [index, { nodeModulesPath, patchPrefix, cwd = "." }] of installedPack
   );
 }
 
-process.exit(failed ? 1 : 0);
+if (failed) process.exit(1);
+
+if (
+  installedPackages.some(({ patchPrefix }) => patchPrefix === "react-native-enriched-markdown+")
+) {
+  // Expo's CSS transformer does not resolve local font URLs. Serve KaTeX's
+  // stylesheet beside its fonts through Expo's public directory instead.
+  const requireFromApp = createRequire(new URL("../packages/app/package.json", import.meta.url));
+  const stylesheet = requireFromApp.resolve("katex/dist/katex.min.css");
+  const destination = "packages/app/public/katex";
+  mkdirSync(destination, { recursive: true });
+  copyFileSync(stylesheet, join(destination, "katex.min.css"));
+  cpSync(join(dirname(stylesheet), "fonts"), join(destination, "fonts"), { recursive: true });
+}
 
 function applyPatches(cwd, files, index) {
   const tempPatchDir = join(".tmp", `postinstall-patches-${process.pid}-${index}`);
