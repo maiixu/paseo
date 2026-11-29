@@ -125,6 +125,16 @@ describe("global favicon", () => {
     ).toBe("none");
   });
 
+  it("counts agents in background workspaces while Show background puts them in the sidebar", () => {
+    const state = stateWithWorkspaces(
+      [{ id: "hidden", background: true }],
+      agent({ id: "a", workspaceId: "hidden", requiresAttention: true }),
+      agent({ id: "helper", workspaceId: "hidden", background: true, status: "error" }),
+    );
+    expect(createFaviconStatusSelector()(state)).toBe("none");
+    expect(createFaviconStatusSelector(null, { showBackground: true })(state)).toBe("attention");
+  });
+
   it("reuses its result while the agent maps are unchanged", () => {
     const select = createFaviconStatusSelector();
     const state = stateWith(agent({ id: "a", status: "running" }));

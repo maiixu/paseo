@@ -21,13 +21,21 @@ function getAgentFaviconStatus(agent: Agent | undefined): FaviconStatus {
   return agent.requiresAttention ? "attention" : "none";
 }
 
-function deriveGlobalFaviconStatus(state: FaviconAgentSource): FaviconStatus {
+function deriveGlobalFaviconStatus(
+  state: FaviconAgentSource,
+  showBackground: boolean,
+): FaviconStatus {
   let status: FaviconStatus = "none";
   for (const session of Object.values(state.sessions)) {
     if (!session) continue;
     for (const agent of session.agents.values()) {
       if (agent.background || agent.archivedAt) continue;
-      if (agent.workspaceId && session.workspaces.get(agent.workspaceId)?.background) continue;
+      if (
+        !showBackground &&
+        agent.workspaceId &&
+        session.workspaces.get(agent.workspaceId)?.background
+      )
+        continue;
       const agentStatus = getAgentFaviconStatus(agent);
       if (agentStatus === "approval") return "approval";
       if (agentStatus === "running" || (agentStatus === "attention" && status === "none")) {
@@ -40,6 +48,7 @@ function deriveGlobalFaviconStatus(state: FaviconAgentSource): FaviconStatus {
 
 export function createFaviconStatusSelector(
   scope: BrowserTabScope | null = null,
+  { showBackground = false }: { showBackground?: boolean } = {},
 ): (state: FaviconAgentSource) => FaviconStatus {
   if (scope) {
     const { serverId, agentId } = scope;
@@ -55,6 +64,6 @@ export function createFaviconStatusSelector(
   // Only rescan the directory when an agent or workspace map changes.
   return memoizeOnSessionMaps<FaviconAgentSession, FaviconAgentSource, FaviconStatus>(
     (session) => [session.agents, session.workspaces],
-    deriveGlobalFaviconStatus,
+    (state) => deriveGlobalFaviconStatus(state, showBackground),
   );
 }

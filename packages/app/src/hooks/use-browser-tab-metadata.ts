@@ -128,7 +128,10 @@ function useFaviconStatus(scope: BrowserTabScope | null) {
     enabled: !isNative && (!scope || getIsElectronRuntimeMac()),
   });
   const showBackground = useSidebarViewStore((state) => state.showBackground);
-  const selectFaviconStatus = useMemo(() => createFaviconStatusSelector(scope), [scope]);
+  const selectFaviconStatus = useMemo(
+    () => createFaviconStatusSelector(scope, { showBackground }),
+    [scope, showBackground],
+  );
   const selectMacDockBadgeCount = useMemo(
     () => createMacDockBadgeCountSelector({ showBackground }),
     [showBackground],
