@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { EnrichedMarkdownText } from "react-native-enriched-markdown";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { applyRootUiFont } from "@/appearance/apply-root-font.web";
 import { createAssistantSelectionClipboardContent } from "@/assistant-selection-copy/content.web";
 import { i18n } from "@/i18n/i18next";
 import { darkTheme, lightTheme } from "@/styles/theme";
@@ -77,6 +78,41 @@ it("renders inline and display TeX as KaTeX HTML and MathML", async () => {
   expect(container.querySelectorAll(".katex-display")).toHaveLength(display.length);
   expect(container.querySelector(".katex-error")).toBeNull();
   expect(container.textContent).not.toContain("$");
+});
+
+it("keeps KaTeX fonts when the interface font is applied to both app roots", async () => {
+  container.id = "root";
+  const overlay = document.createElement("div");
+  overlay.id = "overlay-root";
+  overlay.innerHTML = "<span>Overlay prose</span><code data-pmono><span>Code</span></code>";
+  document.body.append(overlay);
+
+  const uiFont = "Verdana, sans-serif";
+  const inline = String.raw`r \in \{0, 1\}`;
+  const display = String.raw`A_i = \frac{r_i - \bar{r}}{\sigma}`;
+  try {
+    applyRootUiFont(uiFont);
+    renderMarkdown({ text: `**Before** $${inline}$ after.\n\n$$${display}$$` });
+    await expect.poll(equationSources).toEqual([inline, display]);
+
+    expect(getComputedStyle(container.querySelector("strong")!).fontFamily).toBe(uiFont);
+    expect(getComputedStyle(overlay.querySelector("span")!).fontFamily).toBe(uiFont);
+    expect(getComputedStyle(overlay.querySelector("code")!).fontFamily).toBe("monospace");
+    expect(getComputedStyle(overlay.querySelector("code span")!).fontFamily).toBe("monospace");
+
+    const equations = container.querySelectorAll(".katex");
+    expect(equations).toHaveLength(2);
+    for (const equation of equations) {
+      expect(getComputedStyle(equation).fontFamily).toContain("KaTeX_Main");
+      const variable = getComputedStyle(equation.querySelector(".mathnormal")!);
+      expect(variable.fontFamily).toContain("KaTeX_Math");
+      expect(variable.fontStyle).toBe("italic");
+    }
+  } finally {
+    overlay.remove();
+    document.getElementById("paseo-ui-font")?.remove();
+    document.documentElement.style.removeProperty("--paseo-ui-font");
+  }
 });
 
 it("renders math on the first commit of a new row once the parser is warm", async () => {

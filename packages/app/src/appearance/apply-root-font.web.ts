@@ -3,13 +3,12 @@
 // react-native-web stamps a hardcoded default font onto every text element, so a
 // plain `body { font-family }` never cascades in — the element already has its own
 // font. Instead we inject ONE rule that points all text at a CSS variable and set
-// that variable live. The selector is high-specificity (1,2,0) so it deterministically
-// beats both RN-web's base font and Unistyles' generated classes (0,1,0) — no reliance
-// on stylesheet order. Code/diff/terminal surfaces carry `data-pmono` (and have their
-// subtree excluded via `:not([data-pmono] *)`) so they keep their monospace font.
+// that variable live. The root IDs beat RN-web's base font and Unistyles' generated
+// classes regardless of stylesheet order. Exclude code surfaces and KaTeX, including
+// their descendants, so they retain their monospace or math font rules.
 const STYLE_ID = "paseo-ui-font";
 const RULE =
-  ":is(#root, #overlay-root) *:not([data-pmono]):not([data-pmono] *){font-family:var(--paseo-ui-font);}";
+  ":is(#root, #overlay-root) *:not([data-pmono], [data-pmono] *, .katex, .katex *){font-family:var(--paseo-ui-font);}";
 
 export function applyRootUiFont(uiFontStack: string): void {
   if (typeof document === "undefined") return;
