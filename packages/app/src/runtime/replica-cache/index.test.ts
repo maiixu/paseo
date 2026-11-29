@@ -441,11 +441,47 @@ describe("ReplicaCache", () => {
     await expectLegacyWorkspaceRefresh(cached);
   });
 
+  it("refetches agents on reopen when the cached checkpoint omitted permission requests", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const checkpoint = {
+      agents: { generation: "g", afterSeq: 12 },
+      workspaces: { generation: "g", afterSeq: 8 },
+    };
+    const baseline = directory(checkpoint);
+    const waiting = agent();
+    waiting.status = "running";
+    waiting.pendingPermissions = [
+      { id: "tool-request", provider: "codex", kind: "tool", name: "Run tool" },
+    ];
+    baseline.agents.set(waiting.id, waiting);
+    writer.replaceDirectoryBaseline(SERVER_ID, baseline);
+    await writer.flush();
+
+    const reader = createCache(storage);
+    const restored = await reader.readDirectory(SERVER_ID);
+    expect(restored.checkpoint).toEqual({ workspaces: checkpoint.workspaces });
+    expect(restored.agents.get(waiting.id)).toEqual({ ...waiting, pendingPermissions: [] });
+
+    const resolved = { ...waiting, pendingPermissions: [] };
+    writer.commitDirectoryMutations(
+      SERVER_ID,
+      [{ kind: "agent", type: "upsert", id: resolved.id, value: resolved }],
+      checkpoint,
+    );
+    await writer.flush();
+    expect((await createCache(storage).readDirectory(SERVER_ID)).checkpoint).toEqual(checkpoint);
+  });
+
   it.each([
     ["before the baseline fix", (checkpoint: DirectoryCheckpoint): unknown => checkpoint],
     [
       "before the eviction fix",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 1, cursors: checkpoint }),
+    ],
+    [
+      "before tracking dropped permission requests",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 2, cursors: checkpoint }),
     ],
   ])(
     "rejects checkpoints written %s without discarding cached rows or timelines",

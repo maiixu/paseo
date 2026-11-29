@@ -107,7 +107,7 @@ import { UpdateCalloutSource } from "@/desktop/updates/update-callout-source";
 import { useActiveWorktreeNewAction } from "@/hooks/use-active-worktree-new-action";
 import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-action";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
-import { useFaviconStatus } from "@/hooks/use-favicon-status";
+import { useBrowserTabMetadata } from "@/hooks/use-browser-tab-metadata";
 import { useKeyboardShortcuts } from "@/keyboard/use-shortcuts";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { useCompactWebViewportZoomLock } from "@/hooks/use-compact-web-viewport-zoom-lock";
@@ -705,7 +705,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
         <DesktopWindowControlsSync />
         <OfferLinkListener />
         <HostSessionManager />
-        <FaviconStatusSync />
+        <BrowserTabMetadataSync />
         <BackgroundTasksSync />
         {children}
       </VoiceProvider>
@@ -901,8 +901,8 @@ function AppWithSidebar({ children }: { children: ReactNode }) {
   return <AppContainer chromeEnabled={shouldShowAppChrome}>{children}</AppContainer>;
 }
 
-function FaviconStatusSync() {
-  useFaviconStatus();
+function BrowserTabMetadataSync() {
+  useBrowserTabMetadata();
   return null;
 }
 

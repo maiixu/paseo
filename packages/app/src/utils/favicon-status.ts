@@ -1,10 +1,12 @@
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
+import type { BrowserTabScope } from "./browser-tab-metadata";
 import { memoizeOnSessionMaps } from "./memoize-on-session-maps";
 
-export type FaviconStatus = "none" | "running" | "attention";
+export type FaviconStatus = "none" | "running" | "attention" | "approval";
 
 interface FaviconAgentSession {
   agents: ReadonlyMap<string, Agent>;
+  agentDetails?: ReadonlyMap<string, Agent>;
   workspaces: ReadonlyMap<string, Pick<WorkspaceDescriptor, "background">>;
 }
 
@@ -12,45 +14,47 @@ interface FaviconAgentSource {
   sessions: Record<string, FaviconAgentSession | undefined>;
 }
 
-/**
- * The favicon is the only always-mounted consumer of the whole agent directory, so derive its
- * three states here instead of building the aggregated agent list: the list allocates a
- * projection per agent, deep-compares it and sorts every agent on the host on each update.
- */
-export interface FaviconStatusOptions {
-  /** Count agents in background workspaces too, as the sidebar shows them while Show background is on. */
-  showBackground?: boolean;
+function getAgentFaviconStatus(agent: Agent | undefined): FaviconStatus {
+  if (!agent) return "none";
+  if (agent.pendingPermissions.length > 0 || agent.status === "error") return "approval";
+  if (agent.status === "running") return "running";
+  return agent.requiresAttention ? "attention" : "none";
 }
 
-export function deriveFaviconStatus(
-  state: FaviconAgentSource,
-  options: FaviconStatusOptions = {},
-): FaviconStatus {
-  let hasAttention = false;
-  let hasNeedsInput = false;
+function deriveGlobalFaviconStatus(state: FaviconAgentSource): FaviconStatus {
+  let status: FaviconStatus = "none";
   for (const session of Object.values(state.sessions)) {
     if (!session) continue;
     for (const agent of session.agents.values()) {
       if (agent.background || agent.archivedAt) continue;
-      if (!options.showBackground && isInBackgroundWorkspace(agent, session)) continue;
-      if (agent.status === "running") return "running";
-      if (agent.requiresAttention) hasAttention = true;
-      if (agent.pendingPermissions.length > 0) hasNeedsInput = true;
+      if (agent.workspaceId && session.workspaces.get(agent.workspaceId)?.background) continue;
+      const agentStatus = getAgentFaviconStatus(agent);
+      if (agentStatus === "approval") return "approval";
+      if (agentStatus === "running" || (agentStatus === "attention" && status === "none")) {
+        status = agentStatus;
+      }
     }
   }
-  return hasAttention || hasNeedsInput ? "attention" : "none";
+  return status;
 }
 
-function isInBackgroundWorkspace(agent: Agent, session: FaviconAgentSession): boolean {
-  return agent.workspaceId ? session.workspaces.get(agent.workspaceId)?.background === true : false;
-}
-
-/** A session-store selector for the favicon status that rescans only when an agent or workspace map changes. */
 export function createFaviconStatusSelector(
-  options: FaviconStatusOptions = {},
+  scope: BrowserTabScope | null = null,
 ): (state: FaviconAgentSource) => FaviconStatus {
+  if (scope) {
+    const { serverId, agentId } = scope;
+    return (state) => {
+      if (!agentId) return "none";
+      const session = state.sessions[serverId];
+      return getAgentFaviconStatus(
+        session?.agents.get(agentId) ?? session?.agentDetails?.get(agentId),
+      );
+    };
+  }
+
+  // Only rescan the directory when an agent or workspace map changes.
   return memoizeOnSessionMaps<FaviconAgentSession, FaviconAgentSource, FaviconStatus>(
     (session) => [session.agents, session.workspaces],
-    (state) => deriveFaviconStatus(state, options),
+    deriveGlobalFaviconStatus,
   );
 }

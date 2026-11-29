@@ -148,7 +148,6 @@ import { buildProviderCommand } from "@/utils/provider-command-templates";
 import { generateDraftId } from "@/stores/draft-keys";
 import { resolveWorkspaceRouteId } from "@/utils/workspace-identity";
 import { useOpenAgentTabLabels } from "@/subagents/use-open-agent-tab-labels";
-import { WorkspaceTabPresentationResolver } from "@/screens/workspace/workspace-tab-presentation";
 import {
   useWorkspaceTabRename,
   WorkspaceTabRenameModal,
@@ -211,7 +210,7 @@ import {
 } from "@/panels/panel-instance-attributes";
 import { findAdjacentPane } from "@/utils/split-navigation";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
-import { getIsElectron, isNative, isWeb } from "@/constants/platform";
+import { getIsElectron, isWeb } from "@/constants/platform";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { useWorkspaceTerminals } from "@/screens/workspace/terminals/use-workspace-terminals";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
@@ -322,24 +321,6 @@ function useSyncWorkspaceActiveBrowser(input: {
       browserId: focusedBrowserId,
     });
   }, [focusedBrowserId, input.workspaceId]);
-}
-
-function resolveWorkspaceDocumentTitle(input: {
-  workspaceName: string | null;
-  agentTitle: string | null;
-}): string {
-  return input.workspaceName?.trim() || input.agentTitle?.trim() || "Paseo";
-}
-
-function WorkspaceDocumentTitleEffect({ title }: { title: string }) {
-  useEffect(() => {
-    if (isNative || typeof document === "undefined") {
-      return;
-    }
-    document.title = title;
-  }, [title]);
-
-  return null;
 }
 
 interface MobileMountedTabSlotProps {
@@ -830,46 +811,6 @@ function renderWorkspaceScreenGateShell(input: {
         </View>
       </View>
     </WorkspaceFocusProvider>
-  );
-}
-
-function WorkspaceDocumentTitleEffectSlot({
-  tab,
-  serverId,
-  workspaceId,
-  workspace,
-  isRouteFocused,
-}: {
-  tab: WorkspaceTabDescriptor | null;
-  serverId: string;
-  workspaceId: string;
-  workspace: WorkspaceDescriptor | null;
-  isRouteFocused: boolean;
-}) {
-  if (!isRouteFocused || !isWeb) {
-    return null;
-  }
-
-  const workspaceName = workspace?.name ?? null;
-  if (workspaceName?.trim() || tab?.target.kind !== "agent") {
-    return (
-      <WorkspaceDocumentTitleEffect
-        title={resolveWorkspaceDocumentTitle({ workspaceName, agentTitle: null })}
-      />
-    );
-  }
-
-  return (
-    <WorkspaceTabPresentationResolver tab={tab} serverId={serverId} workspaceId={workspaceId}>
-      {(presentation) => (
-        <WorkspaceDocumentTitleEffect
-          title={resolveWorkspaceDocumentTitle({
-            workspaceName,
-            agentTitle: presentation.titleState === "ready" ? presentation.label : null,
-          })}
-        />
-      )}
-    </WorkspaceTabPresentationResolver>
   );
 }
 
@@ -3796,13 +3737,6 @@ function WorkspaceScreenContent({
   const renderedWorkspaceScreen = (
     <RenderProfile id="WorkspaceScreenContent">
       <View style={containerStyle}>
-        <WorkspaceDocumentTitleEffectSlot
-          tab={activeTabDescriptor}
-          serverId={normalizedServerId}
-          workspaceId={normalizedWorkspaceId}
-          workspace={workspaceDescriptor}
-          isRouteFocused={isRouteFocused}
-        />
         <WorkspaceBackgroundTaskPanel
           serverId={normalizedServerId}
           workspaceId={normalizedWorkspaceId}

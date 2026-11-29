@@ -266,6 +266,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
 
 const StoredAgentSchema = z.strictObject({
   snapshot: StoredAgentSnapshotSchema,
+  hadPendingPermissions: z.literal(true).optional(),
   turn: z
     .discriminatedUnion("phase", [
       z.strictObject({ phase: z.literal("idle") }),
@@ -402,9 +403,9 @@ const DirectoryCheckpointSchema = z.strictObject({
 
 // A checkpoint is trusted only when this version wrote it. Earlier writers could store one for a
 // directory the cache no longer held: unversioned ones after an overlapping refresh, version 1
-// after an eviction. Rejecting them revalidates directory contents once without evicting cached
-// rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 2;
+// after an eviction, and version 2 without tracking dropped permission data. Revalidating the
+// checkpoint keeps cached rows and timelines available.
+const DIRECTORY_CHECKPOINT_VERSION = 3;
 
 const StoredDirectoryCheckpointSchema = z.strictObject({
   version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
@@ -711,6 +712,7 @@ function serializeAgent(agent: Agent): StoredAgent {
   };
   return {
     snapshot,
+    ...(agent.pendingPermissions.length > 0 ? { hadPendingPermissions: true } : {}),
     turn: serializeAgentTurn(agent),
     projectPlacement: serializeProjectPlacement(agent),
     lastActivityAt: agent.lastActivityAt.toISOString(),
@@ -917,11 +919,14 @@ function applyDirectoryRow(
   serverId: string,
   row: ReplicaRow,
   result: DirectoryReadAccumulator,
+  refreshEntities: Set<keyof DirectoryCheckpoint>,
 ): void {
   switch (row.kind) {
     case "agent": {
       const stored = parseStoredPayload(StoredAgentSchema, row.payload);
       if (stored.snapshot.id !== row.id) throw new Error("Replica agent row id mismatch");
+      // Permission requests are live-only. A current cursor would skip fetching them again.
+      if (stored.hadPendingPermissions) refreshEntities.add("agents");
       result.agents.set(row.id, deserializeAgent(serverId, stored));
       return;
     }
@@ -1047,20 +1052,20 @@ export class ReplicaCache {
       workspaces: new Map(),
       projects: new Map(),
     };
-    const invalidEntities = new Set<keyof DirectoryCheckpoint>();
+    const refreshEntities = new Set<keyof DirectoryCheckpoint>();
     const invalidRows: ReplicaRow[] = [];
     for (const row of rows) {
       try {
-        applyDirectoryRow(serverId, row, result);
+        applyDirectoryRow(serverId, row, result, refreshEntities);
       } catch {
         const invalidEntity = directoryEntityForRow(row);
-        if (invalidEntity) invalidEntities.add(invalidEntity);
+        if (invalidEntity) refreshEntities.add(invalidEntity);
         invalidRows.push(row);
       }
     }
-    if (result.checkpoint && invalidEntities.size > 0) {
+    if (result.checkpoint && refreshEntities.size > 0) {
       result.checkpoint = { ...result.checkpoint };
-      for (const entity of invalidEntities) delete result.checkpoint[entity];
+      for (const entity of refreshEntities) delete result.checkpoint[entity];
     }
     if (invalidRows.length > 0) {
       await this.repairInvalidDirectoryRows(serverId, invalidRows, result.checkpoint);

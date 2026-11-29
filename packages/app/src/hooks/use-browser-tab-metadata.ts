@@ -1,4 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "expo-router";
+import { useShallow } from "zustand/shallow";
+import { resolveAgentLabel } from "@/agent-presentation";
+import {
+  formatBrowserTabTitle,
+  resolveBrowserTabScope,
+  type BrowserTabScope,
+} from "@/utils/browser-tab-metadata";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { getIsElectronRuntimeMac } from "@/constants/layout";
 import { useAllDirectoryDemand } from "./use-directory-demand";
 import { getDesktopHost } from "@/desktop/host";
@@ -17,11 +26,13 @@ const FAVICON_IMAGES: Record<ColorScheme, Record<FaviconStatus, { uri: string } 
     none: require("../../assets/images/favicon-dark.png"),
     running: require("../../assets/images/favicon-dark-running.png"),
     attention: require("../../assets/images/favicon-dark-attention.png"),
+    approval: require("../../assets/images/favicon-dark-approval.png"),
   },
   light: {
     none: require("../../assets/images/favicon-light.png"),
     running: require("../../assets/images/favicon-light-running.png"),
     attention: require("../../assets/images/favicon-light-attention.png"),
+    approval: require("../../assets/images/favicon-light-approval.png"),
   },
 };
 /* eslint-enable @typescript-eslint/no-require-imports */
@@ -80,18 +91,44 @@ async function updateMacDockBadge(count?: number) {
   }
 }
 
-export function useFaviconStatus() {
+export function useBrowserTabMetadata() {
+  const pathname = usePathname();
+  const scope = useWorkspaceLayoutStore(
+    useShallow((state) => (isNative ? null : resolveBrowserTabScope(pathname, state))),
+  );
+  useFaviconStatus(scope);
+  useBrowserTabTitle(scope);
+}
+
+function useBrowserTabTitle(scope: BrowserTabScope | null) {
+  const title = useSessionStore((state) => {
+    if (!scope) return "Paseo";
+    const session = state.sessions[scope.serverId];
+    const agent = scope.agentId
+      ? (session?.agents.get(scope.agentId) ?? session?.agentDetails.get(scope.agentId))
+      : undefined;
+    const workspaceId = scope.workspaceId ?? agent?.workspaceId;
+    const workspaceName = workspaceId ? session?.workspaces.get(workspaceId)?.name : null;
+    return formatBrowserTabTitle(resolveAgentLabel(agent?.title), workspaceName);
+  });
+
+  useEffect(() => {
+    if (isNative || typeof document === "undefined") return;
+    document.title = title;
+  }, [title]);
+}
+
+function useFaviconStatus(scope: BrowserTabScope | null) {
   const daemons = useHosts();
   const serverIds = useMemo(() => daemons.map((daemon) => daemon.serverId), [daemons]);
-  // The favicon reads the whole fleet, so it has to keep every host's directory loading even
-  // though it no longer subscribes to the agent maps.
-  useAllDirectoryDemand({ serverIds, enabled: !isNative });
-  // Background workspaces count exactly when the sidebar shows them.
+  // Workspace and agent routes demand their own host. The global favicon and Dock badge
+  // need directory updates from every host.
+  useAllDirectoryDemand({
+    serverIds,
+    enabled: !isNative && (!scope || getIsElectronRuntimeMac()),
+  });
   const showBackground = useSidebarViewStore((state) => state.showBackground);
-  const selectFaviconStatus = useMemo(
-    () => createFaviconStatusSelector({ showBackground }),
-    [showBackground],
-  );
+  const selectFaviconStatus = useMemo(() => createFaviconStatusSelector(scope), [scope]);
   const selectMacDockBadgeCount = useMemo(
     () => createMacDockBadgeCountSelector({ showBackground }),
     [showBackground],

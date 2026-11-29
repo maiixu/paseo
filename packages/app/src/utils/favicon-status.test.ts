@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
-import { createFaviconStatusSelector, deriveFaviconStatus } from "./favicon-status";
+import { createWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { resolveBrowserTabScope } from "./browser-tab-metadata";
+import { createFaviconStatusSelector } from "./favicon-status";
 
 function agent(input: Partial<Agent> & { id: string }): Agent {
   return {
@@ -12,6 +14,8 @@ function agent(input: Partial<Agent> & { id: string }): Agent {
     ...input,
   } as Agent;
 }
+
+const permissions = [{}] as Agent["pendingPermissions"];
 
 function stateWith(...agents: Agent[]) {
   return stateWithWorkspaces([], ...agents);
@@ -31,98 +35,111 @@ function stateWithWorkspaces(
   };
 }
 
-describe("deriveFaviconStatus", () => {
-  it("is running when any visible agent runs", () => {
+describe("conversation favicon", () => {
+  it.each([
+    [{ status: "running", pendingPermissions: permissions }, "approval"],
+    [{ status: "error", requiresAttention: true }, "approval"],
+    [{ status: "running", requiresAttention: true }, "running"],
+    [{ requiresAttention: true }, "attention"],
+    [{ status: "idle" }, "none"],
+  ] as const)("shows %j as %s", (fields, expected) => {
+    const select = createFaviconStatusSelector({ serverId: "srv", agentId: "focused" });
+    expect(select(stateWith(agent({ id: "focused", ...fields })))).toBe(expected);
+  });
+
+  it("scopes the favicon to the active workspace tab, including after switching and reading", () => {
+    const layout = createWorkspaceLayoutStore();
+    const open = layout.getState().openTab;
+    const workspaceKey = "srv:7";
+    const pathname = "/h/srv/workspace/7";
+    const running = { kind: "agent", agentId: "running" } as const;
+    const focused = { kind: "agent", agentId: "focused" } as const;
+    const runningAgent = agent({ id: "running", workspaceId: "7", status: "running" });
+    const focusedAgent = agent({ id: "focused", workspaceId: "7" });
+    const otherWorkspace = agent({ id: "other", workspaceId: "8", requiresAttention: true });
+    const state = {
+      sessions: {
+        ...stateWith(runningAgent, focusedAgent, otherWorkspace).sessions,
+        otherHost: stateWith(agent({ id: "focused", status: "error" })).sessions.srv,
+      },
+    };
+    const selectCurrent = () =>
+      createFaviconStatusSelector(resolveBrowserTabScope(pathname, layout.getState()));
+
+    open({ workspaceKey, target: running, intent: "reveal" });
+    open({ workspaceKey, target: focused, intent: "reveal" });
+    expect(selectCurrent()(state)).toBe("none");
+
+    const selectFocused = selectCurrent();
     expect(
-      deriveFaviconStatus(
-        stateWith(
-          agent({ id: "a", requiresAttention: true }),
-          agent({ id: "b", status: "running" }),
-        ),
-      ),
+      selectFocused(stateWith(runningAgent, { ...focusedAgent, requiresAttention: true })),
+    ).toBe("attention");
+    expect(selectFocused(state)).toBe("none");
+
+    open({ workspaceKey, target: running, intent: "reveal" });
+    expect(selectCurrent()(state)).toBe("running");
+
+    open({ workspaceKey, target: { kind: "terminal", terminalId: "term" }, intent: "reveal" });
+    expect(selectCurrent()(state)).toBe("none");
+    expect(
+      createFaviconStatusSelector(
+        resolveBrowserTabScope("/h/srv/agent/running", layout.getState()),
+      )(state),
     ).toBe("running");
-  });
-
-  it("needs attention for attention or pending permissions", () => {
-    expect(deriveFaviconStatus(stateWith(agent({ id: "a", requiresAttention: true })))).toBe(
-      "attention",
-    );
     expect(
-      deriveFaviconStatus(
-        stateWith(agent({ id: "a", pendingPermissions: [{}] as Agent["pendingPermissions"] })),
-      ),
-    ).toBe("attention");
-  });
-
-  it("ignores background and archived agents", () => {
-    expect(
-      deriveFaviconStatus(
-        stateWith(
-          agent({ id: "a", status: "running", background: true }),
-          agent({ id: "b", requiresAttention: true, archivedAt: new Date() }),
-        ),
+      createFaviconStatusSelector(resolveBrowserTabScope("/h/srv/workspace/8", layout.getState()))(
+        state,
       ),
     ).toBe("none");
-  });
-
-  it("ignores agents in background workspaces, which the sidebar hides", () => {
-    const hidden = { id: "ws-hidden", background: true };
-    expect(
-      deriveFaviconStatus(
-        stateWithWorkspaces(
-          [hidden],
-          agent({ id: "a", workspaceId: "ws-hidden", requiresAttention: true }),
-          agent({ id: "b", workspaceId: "ws-hidden", status: "running" }),
-        ),
-      ),
-    ).toBe("none");
-    expect(
-      deriveFaviconStatus(
-        stateWithWorkspaces(
-          [hidden, { id: "ws-shown", background: false }],
-          agent({ id: "a", workspaceId: "ws-hidden", status: "running" }),
-          agent({ id: "b", workspaceId: "ws-shown", requiresAttention: true }),
-        ),
-      ),
-    ).toBe("attention");
-  });
-
-  it("counts agents in background workspaces while Show background puts them in the sidebar", () => {
-    const state = stateWithWorkspaces(
-      [{ id: "ws-hidden", background: true }],
-      agent({ id: "a", workspaceId: "ws-hidden", requiresAttention: true }),
+    expect(createFaviconStatusSelector(resolveBrowserTabScope("/", layout.getState()))(state)).toBe(
+      "approval",
     );
-    expect(deriveFaviconStatus(state, { showBackground: true })).toBe("attention");
-    expect(createFaviconStatusSelector({ showBackground: true })(state)).toBe("attention");
+    expect(
+      createFaviconStatusSelector(resolveBrowserTabScope("/settings", layout.getState()))(state),
+    ).toBe("approval");
   });
 });
 
-describe("createFaviconStatusSelector", () => {
+describe("global favicon", () => {
+  it("uses approval, running, attention, then none across visible conversations", () => {
+    const select = createFaviconStatusSelector();
+    const unread = agent({ id: "unread", requiresAttention: true });
+    const running = agent({ id: "running", status: "running" });
+    const waiting = agent({ id: "waiting", status: "running", pendingPermissions: permissions });
+    expect(select(stateWith(unread, running, waiting))).toBe("approval");
+    expect(select(stateWith(unread, running))).toBe("running");
+    expect(select(stateWith(unread))).toBe("attention");
+    expect(select(stateWith())).toBe("none");
+  });
+
+  it("ignores background and archived agents including agents in background workspaces", () => {
+    expect(
+      createFaviconStatusSelector()(
+        stateWithWorkspaces(
+          [{ id: "hidden", background: true }],
+          agent({ id: "a", status: "running", background: true }),
+          agent({ id: "b", requiresAttention: true, archivedAt: new Date() }),
+          agent({ id: "c", workspaceId: "hidden", status: "error" }),
+        ),
+      ),
+    ).toBe("none");
+  });
+
   it("reuses its result while the agent maps are unchanged", () => {
     const select = createFaviconStatusSelector();
     const state = stateWith(agent({ id: "a", status: "running" }));
     expect(select(state)).toBe("running");
 
-    // Same agent map, mutated behind the store's back: the selector must not rescan.
+    // State updates must replace the agent map to invalidate the aggregate.
     state.sessions.srv.agents.set("a", agent({ id: "a" }));
     expect(select({ sessions: { ...state.sessions } })).toBe("running");
   });
 
   it("rescans when a workspace map is replaced", () => {
     const select = createFaviconStatusSelector();
-    const state = stateWithWorkspaces(
-      [],
-      agent({ id: "a", workspaceId: "ws-hidden", requiresAttention: true }),
-    );
+    const state = stateWith(agent({ id: "a", workspaceId: "hidden", requiresAttention: true }));
     expect(select(state)).toBe("attention");
-    // The agent synced before its workspace; only the workspace map changes.
-    const workspaces = new Map([["ws-hidden", { id: "ws-hidden", background: true }]]);
+    const workspaces = new Map([["hidden", { id: "hidden", background: true }]]);
     expect(select({ sessions: { srv: { ...state.sessions.srv, workspaces } } })).toBe("none");
-  });
-
-  it("rescans when an agent map is replaced", () => {
-    const select = createFaviconStatusSelector();
-    expect(select(stateWith(agent({ id: "a", status: "running" })))).toBe("running");
-    expect(select(stateWith(agent({ id: "a" })))).toBe("none");
   });
 });
