@@ -93,6 +93,7 @@ export function resolvePinnedLaunchProfile(input: {
       ...input.initialValues,
       provider: provider.provider,
       ...values,
+      ...(profile.systemPrompt !== undefined ? { systemPrompt: profile.systemPrompt } : {}),
     },
     featureValues: profile.options ?? profile.featureValues ?? {},
   };

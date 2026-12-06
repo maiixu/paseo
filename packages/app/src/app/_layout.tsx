@@ -1,5 +1,6 @@
 import { BackgroundTasksSync } from "@/background-tasks/sync";
 import { useHardwareKeyboardPresent } from "@/keyboard";
+import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
 import {
   WindowLayoutProvider,
   WindowLayoutActionsHost,
@@ -65,6 +66,7 @@ import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-short
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
+import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
 import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import {
   canDesktopAppSidebarShare,
@@ -79,11 +81,11 @@ import { HorizontalScrollProvider } from "@/contexts/horizontal-scroll-context";
 import { SessionProvider } from "@/contexts/session-context";
 import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
 import { ToastProvider } from "@/contexts/toast-context";
+import { WorkspaceTabCloseErrorToasts } from "@/workspace-tabs/close";
 import { VoiceProvider } from "@/contexts/voice-context";
 import {
   resolveStartupBlocker,
   resolveStartupNavigationReady,
-  shouldRunStartupGiveUpTimer,
   startHostRuntimeBootstrap,
   bindHostRuntimeAppState,
   type StartupBlocker,
@@ -109,6 +111,7 @@ import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-ac
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useBrowserTabMetadata } from "@/hooks/use-browser-tab-metadata";
 import { useKeyboardShortcuts } from "@/keyboard/use-shortcuts";
+import { reportNativeUserActivity } from "@/hooks/native-user-activity";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { useCompactWebViewportZoomLock } from "@/hooks/use-compact-web-viewport-zoom-lock";
 import { useOpenProject } from "@/hooks/use-open-project";
@@ -156,7 +159,7 @@ polyfillCrypto();
 export interface HostRuntimeBootstrapState {
   splashError: string | null;
   retry: () => void;
-  hasGivenUpWaitingForHost: boolean;
+  isWaitingForHost: boolean;
   isWaitingForSetup: boolean;
   storeReady: boolean;
   startupBlocker: StartupBlocker;
@@ -165,7 +168,7 @@ export interface HostRuntimeBootstrapState {
 const HostRuntimeBootstrapContext = createContext<HostRuntimeBootstrapState>({
   splashError: null,
   retry: () => {},
-  hasGivenUpWaitingForHost: false,
+  isWaitingForHost: true,
   isWaitingForSetup: false,
   storeReady: false,
   startupBlocker: { kind: "none" },
@@ -262,7 +265,6 @@ function useDaemonStartIsRunning(): boolean {
   );
 }
 
-const STARTUP_GIVE_UP_TIMEOUT_MS = 5_000;
 // How long the splash waits on top of host startup to learn whether setup opens. A slow host
 // lands on the home instead, and setup opens over it once it is decided.
 const STARTUP_SETUP_WAIT_TIMEOUT_MS = 3_000;
@@ -284,20 +286,29 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
     return bindHostRuntimeAppState(store, AppState);
   }, []);
 
+  const [isWaitingForHost, setIsWaitingForHost] = useState(true);
   useEffect(() => {
+    let isMounted = true;
     const store = getHostRuntimeStore();
     const daemonStartService = getDaemonStartService({ store });
-    startHostRuntimeBootstrap({
+    void startHostRuntimeBootstrap({
       store,
       daemonStartService,
       shouldStartDaemon: shouldStartBuiltInDaemon,
+    }).then(() => {
+      if (isMounted) {
+        setIsWaitingForHost(false);
+      }
+      return;
     });
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const anyOnlineHostServerId = useEarliestOnlineHostServerId();
   const daemonStartError = useDaemonStartLastError();
   const daemonStartIsRunning = useDaemonStartIsRunning();
-  const [hasGivenUpWaitingForHost, setHasGivenUpWaitingForHost] = useState(false);
   const isDesktopRuntime = shouldUseDesktopDaemon();
   const startupBlocker = useMemo(
     () =>
@@ -309,24 +320,6 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
       }),
     [anyOnlineHostServerId, daemonStartError, daemonStartIsRunning, isDesktopRuntime],
   );
-  const shouldRunGiveUpTimer = shouldRunStartupGiveUpTimer({
-    startupBlocker,
-    anyOnlineHostServerId,
-    hasGivenUpWaitingForHost,
-  });
-
-  useEffect(() => {
-    if (!shouldRunGiveUpTimer) {
-      return;
-    }
-    const handle = setTimeout(() => {
-      setHasGivenUpWaitingForHost(true);
-    }, STARTUP_GIVE_UP_TIMEOUT_MS);
-    return () => {
-      clearTimeout(handle);
-    };
-  }, [shouldRunGiveUpTimer]);
-
   const isSetupDecisionPending = useIsSetupDecisionPending();
   const [hasGivenUpWaitingForSetup, setHasGivenUpWaitingForSetup] = useState(false);
   const isWaitingForSetup = isSetupDecisionPending && !hasGivenUpWaitingForSetup;
@@ -357,12 +350,12 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
     () => ({
       splashError,
       retry,
-      hasGivenUpWaitingForHost,
+      isWaitingForHost,
       isWaitingForSetup,
       storeReady,
       startupBlocker,
     }),
-    [splashError, retry, hasGivenUpWaitingForHost, isWaitingForSetup, storeReady, startupBlocker],
+    [splashError, retry, isWaitingForHost, isWaitingForSetup, storeReady, startupBlocker],
   );
 
   return (
@@ -577,6 +570,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <AddProjectFlowHost />
         <HostChooserModal />
         <HostConfirmationSheet />
+        <PluginExecutionApprovalSheet />
         <ProviderSettingsHost />
         <WorkspaceSetupDialog />
         <KeyboardShortcutsDialog />
@@ -916,6 +910,7 @@ const ROOT_STACK_SCREEN_OWNED_APPEARANCE = ["settings/[section]"] as const;
 
 function RootStack() {
   const storeReady = useStoreReady();
+  useNativeSplashLaunchCommit();
   return (
     <ThemedStack
       screenOptions={ROOT_STACK_SCREEN_OPTIONS}
@@ -927,12 +922,14 @@ function RootStack() {
         <Stack.Screen name="welcome" />
         <Stack.Screen name="settings/index" />
         <Stack.Screen name="settings/[section]" />
+        <Stack.Screen name="settings/hosts/index" />
         <Stack.Screen name="new" />
         <Stack.Screen name="open-project" />
         <Stack.Screen name="sessions" />
         <Stack.Screen name="schedules" />
       </Stack.Protected>
       <Stack.Screen name="h/[serverId]" />
+      <Stack.Screen name="settings/device-hosts/[serverId]" />
       <Stack.Screen name="settings/hosts/[serverId]/index" />
       <Stack.Screen name="settings/hosts/[serverId]/[hostSection]" />
       <Stack.Screen name="settings/hosts/[serverId]/plugins/[pluginId]/index" />
@@ -1002,6 +999,7 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
         <BottomSheetModalProvider>
           {children}
           <WindowLayoutActionsHost />
+          <WorkspaceTabCloseErrorToasts />
         </BottomSheetModalProvider>
       </PortalProvider>
     </ToastProvider>
@@ -1026,7 +1024,11 @@ function RootProviders({ children }: { children: ReactNode }) {
 
 function RootAppTree() {
   return (
-    <GestureHandlerRootView style={flexStyle}>
+    <GestureHandlerRootView
+      style={flexStyle}
+      onTouchStart={reportNativeUserActivity}
+      onTouchEnd={reportNativeUserActivity}
+    >
       <View style={layoutStyles.surfaceFill}>
         <LucideProvider strokeWidth={ICON_STROKE_WIDTH}>
           <AddHostProvider>
@@ -1038,6 +1040,7 @@ function RootAppTree() {
           </AddHostProvider>
         </LucideProvider>
       </View>
+      <LaunchScreen />
     </GestureHandlerRootView>
   );
 }

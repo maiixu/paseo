@@ -8,6 +8,25 @@ import { buildAntigravitySystemPromptAppend } from "./instructions.js";
 
 let root: string;
 
+// Keep temporary files in the worktree while modeling a fixture outside Git.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    access: async (...args: Parameters<typeof fs.access>) => {
+      const [file] = args;
+      if (
+        typeof file === "string" &&
+        path.basename(file) === ".git" &&
+        !file.startsWith(root + path.sep)
+      ) {
+        throw Object.assign(new Error("No enclosing fixture repository"), { code: "ENOENT" });
+      }
+      return fs.access(...args);
+    },
+  };
+});
+
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), "paseo-antigravity-rules-"));
 });

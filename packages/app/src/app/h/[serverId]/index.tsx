@@ -28,17 +28,21 @@ export default function HostIndexRoute() {
     return <StartupSplashScreen />;
   }
 
+  // The loading screen stays up until the target route paints; a redirect alone renders nothing.
   return (
-    <Redirect
-      href={resolveHostIndexRoute({
-        serverId,
-        newWorkspaceDraftId: serverId === DEFAULT_LAUNCH_SERVER_ID ? defaultDraftId : undefined,
-        workspaceSelection,
-        workspaceSelectionStatus: resolveWorkspaceSelectionStatus({
-          hasHydratedWorkspaces,
-          workspaceExists: workspaceSelectionExists,
-        }),
-      })}
-    />
+    <>
+      <StartupSplashScreen />
+      <Redirect
+        href={resolveHostIndexRoute({
+          serverId,
+          newWorkspaceDraftId: serverId === DEFAULT_LAUNCH_SERVER_ID ? defaultDraftId : undefined,
+          workspaceSelection,
+          workspaceSelectionStatus: resolveWorkspaceSelectionStatus({
+            hasHydratedWorkspaces,
+            workspaceExists: workspaceSelectionExists,
+          }),
+        })}
+      />
+    </>
   );
 }

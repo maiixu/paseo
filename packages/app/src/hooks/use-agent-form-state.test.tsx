@@ -130,6 +130,7 @@ it("keeps an explicit Opus profile including its mode through snapshot refresh",
       modeId: "bypassPermissions",
       thinkingOptionId: "",
       options: {},
+      systemPrompt: "",
     }),
   );
   fixture.entries = structuredClone(fixture.entries);

@@ -33,7 +33,7 @@ export function buildRuntimeHostSystemPrompt(hostName: string): string {
   return [
     `Paseo runtime host: ${trimmed}.`,
     "You are executing on this host inside a Paseo daemon; the user may be messaging and viewing your replies from a different device.",
-    'When a human prompt is wrapped in <paseo-system version="1" kind="user-message" sender-device="..." sender-locality="...">, treat sender-device and sender-locality as the client device that sent that message.',
+    'When a human prompt carries a <paseo-message kind="user-message" sender-device="..." sender-locality="..." /> marker, treat sender-device and sender-locality as the client device that sent that message.',
   ].join(" ");
 }
 

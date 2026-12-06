@@ -6,6 +6,7 @@ import { EnrichedMarkdownText } from "react-native-enriched-markdown";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { applyRootUiFont } from "@/appearance/apply-root-font.web";
 import { createAssistantSelectionClipboardContent } from "@/assistant-selection-copy/content.web";
+import { ToastProvider } from "@/contexts/toast-context";
 import { i18n } from "@/i18n/i18next";
 import { darkTheme, lightTheme } from "@/styles/theme";
 import { MarkdownRenderer, type MarkdownRendererProps } from "./renderer";
@@ -36,7 +37,9 @@ function renderMarkdown(props: MarkdownRendererProps, key?: string) {
   flushSync(() => {
     root.render(
       <QueryClientProvider client={client}>
-        <MarkdownRenderer key={key} {...props} />
+        <ToastProvider>
+          <MarkdownRenderer key={key} {...props} />
+        </ToastProvider>
       </QueryClientProvider>,
     );
   });
@@ -135,7 +138,7 @@ it.each(["$100", "costs $50 to $100", "$10 and $20", "$1.50 / $2.00", "$HOME", "
 it("parses inline math next to currency and treats other LaTeX delimiters as Markdown escapes", async () => {
   renderMarkdown({
     text: String.raw`Costs $50. Then $x+1$. Also \(x\) and \[y\].`,
-    external: true,
+    softBreaks: "join",
   });
   await expect.poll(equationSources).toEqual(["x+1"]);
   expect(container.textContent).toContain("Costs $50.");

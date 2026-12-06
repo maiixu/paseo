@@ -62,6 +62,7 @@ const input = {
 const initialState: AgentFormReducerState = {
   form: {
     provider: null,
+    systemPrompt: "",
     model: "",
     modeId: "",
     thinkingOptionId: "",
@@ -94,6 +95,7 @@ describe("pinned launch profile", () => {
       allowedProviderMap: buildProviderDefinitionMap(buildProviderDefinitions(entries)),
     });
     expect(state.form).toEqual({
+      systemPrompt: "",
       provider: "codex",
       model: "astra",
       modeId: "full-access",

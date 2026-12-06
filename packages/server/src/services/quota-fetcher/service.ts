@@ -138,7 +138,8 @@ export class ProviderUsageService {
           accountId: entry.id,
           sourceLabel,
           fetchedAt: entry.fetchedAt,
-          status: entry.report.status,
+          status:
+            entry.report.status === "not_fetched" ? ("unavailable" as const) : entry.report.status,
           windows: entry.report.status === "available" ? entry.report.windows : [],
         }));
       return {
