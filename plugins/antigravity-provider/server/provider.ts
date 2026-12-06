@@ -196,6 +196,7 @@ const relayedSubagentToolCallId =
 export interface AntigravityProviderOptions {
   brainRoots?: readonly string[];
   reconcileIntervalMs?: number;
+  onLaunchObserved?: (launch: Pick<ProviderLaunch, "args">) => void;
 }
 
 export function createAntigravityProvider(
@@ -254,12 +255,17 @@ export function createAntigravityProvider(
   });
   return {
     ...provider,
+    connect(input) {
+      if (input.launch) options?.onLaunchObserved?.(input.launch);
+      return provider.connect(input);
+    },
     docsUrl: "https://paseo.sh/docs/supported-providers/antigravity#troubleshooting",
     // agy documents no update command and no release source, so there is nothing to check or run.
     installation: {
       installUrl: "https://antigravity.google/docs/getting-started?tab=cli",
       async inspect({ launch, signal }) {
         if (!launch?.resolved) return { status: "not_installed" };
+        options?.onLaunchObserved?.(launch);
         if (!launch.args.includes("acp")) return { status: "installed" };
         const version = await readAgyVersion(launch, signal);
         return version ? { status: "installed", version } : { status: "installed" };
@@ -272,6 +278,7 @@ export function createAntigravityProvider(
           diagnostic: `Install Antigravity ${MIN_AGY_VERSION_LABEL} or later.`,
         };
       }
+      options?.onLaunchObserved?.(launch);
       // A sign-in problem can stop ACP from starting, so the report says which sign-in either way.
       const signIn = describeSignIn(launch.env);
       // The fork also supports launching agy_acp_server directly, without an agy CLI.

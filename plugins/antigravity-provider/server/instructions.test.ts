@@ -139,3 +139,44 @@ it("appends to existing prompts only for interactive Antigravity opens", async (
   expect(await hook({ request: { ...request, purpose: "history" } })).toBeUndefined();
   expect(await hook({ request: { ...request, provider: "codex" } })).toBeUndefined();
 });
+
+it("skips hook rule injection once an agy CLI launch with acp subcommand is observed", async () => {
+  const file = await write("project-cli/AGENTS.md", "workspace rule");
+  await write("project-cli/.git", "gitdir: worktree");
+  const addHook = vi.fn();
+  const registerProvider = vi.fn();
+  contribute({
+    addHook,
+    registerProvider,
+    registerUsageSource: vi.fn(),
+  } as unknown as PluginServerContext);
+  const hook = addHook.mock.calls[0]?.[1];
+  const provider = registerProvider.mock.calls[0]?.[0];
+  const request: PluginSessionOpenRequest = {
+    agentId: "agent",
+    workspaceId: null,
+    provider: "antigravity",
+    cwd: path.dirname(file),
+    reason: "create",
+    purpose: "interactive",
+    title: null,
+    background: false,
+    labels: {},
+    metadata: {},
+    appendSystemPrompt: ["runtime context"],
+    tools: [],
+    env: { HOME: root },
+    mcpServers: {},
+  };
+  await provider.installation.inspect({
+    launch: { command: "/opt/homebrew/bin/agy", args: ["acp"], env: {}, resolved: true },
+  });
+  expect(await hook({ request })).toBeUndefined();
+  await provider.installation.inspect({
+    launch: { command: "/usr/local/bin/agy_acp_server.par", args: [], env: {}, resolved: true },
+  });
+  expect(await hook({ request })).toEqual({
+    ...request,
+    appendSystemPrompt: ["runtime context", `# Instructions from ${file}\n\nworkspace rule`],
+  });
+});
