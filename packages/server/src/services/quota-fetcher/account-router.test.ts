@@ -1,5 +1,5 @@
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -122,7 +122,7 @@ it("keeps one failed account separate from the other account", async () => {
 });
 it("does not borrow the other account when an explicit home lacks credentials", async () => {
   vi.stubEnv("CODEX_HOME", join(root, "pro"));
-  await rm(join(root, "plus", "auth.json"));
+  await unlink(join(root, "plus", "auth.json"));
   expect((await usage.read())?.accounts[0].status).toBe("unavailable");
   expect(calls).toEqual(["Bearer pro"]);
 });

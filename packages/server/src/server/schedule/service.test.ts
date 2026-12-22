@@ -373,9 +373,12 @@ describe("ScheduleService", () => {
           : { type: "new-agent" as const, config: { provider: "claude" as const, cwd: tempDir } };
       const created = await service.create({
         prompt: "Review",
+        runOnCreate: false,
         cadence: { type: "every", everyMs: 60_000 },
         target,
       });
+      await service.start();
+      onTestFinished(() => service.stop());
       await service.runOnce(created.id);
       const before = await service.inspect(created.id);
       await service.pause(created.id);
@@ -414,9 +417,12 @@ describe("ScheduleService", () => {
     });
     const created = await service.create({
       prompt: "Review",
+      runOnCreate: false,
       cadence: { type: "every", everyMs: 60_000 },
       target: { type: "new-agent", config: { provider: "claude", cwd: tempDir } },
     });
+    await service.start();
+    onTestFinished(() => service.stop());
     const running = service.runOnce(created.id);
     await started.promise;
     await service.end(created.id);
@@ -445,9 +451,12 @@ describe("ScheduleService", () => {
     });
     const created = await service.create({
       prompt: "Review",
+      runOnCreate: false,
       cadence: { type: "every", everyMs: 60_000 },
       target: { type: "new-agent", config: { provider: "claude", cwd: tempDir } },
     });
+    await service.start();
+    onTestFinished(() => service.stop());
     const inspect = service.inspect.bind(service);
     vi.spyOn(service, "inspect").mockImplementationOnce(async (id) => {
       const stale = await inspect(id);
