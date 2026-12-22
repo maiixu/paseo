@@ -1,11 +1,13 @@
+"use strict";
+
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { normalizeMarkdownStyle } from "../normalizeMarkdownStyle.web.js";
 import { zeroTrailingMargins, parseErrorFallbackStyle, buildStyles } from "./styles.js";
 import { parseMarkdown, parseMarkdownSync } from "./parseMarkdown.js";
 import { recognizeTextLinks } from "./recognizeTextLinks.js";
 import { RenderNode } from "./renderers/index.js";
-import { indexTaskItems, markInlineImages } from "./utils.js";
-import { loadKaTeX } from "./katex.js";
+import { hasMathNode, indexTaskItems, markInlineImages, trailingNodes } from "./utils.js";
+import { getLoadedKaTeX, loadKaTeX } from "./katex.js";
 import { ENRM_TEXT_CLASS, ENRM_SELECTION_BG_VAR } from "./globalStyles.js";
 import { filterNativeOnlyProps } from "./nativeProps.js";
 import { jsx as _jsx } from "react/jsx-runtime";
@@ -31,6 +33,7 @@ export const EnrichedMarkdownText = ({
 }) => {
   const normalizedStyle = useMemo(() => normalizeMarkdownStyle(markdownStyle), [markdownStyle]);
   const [parsed, setParsed] = useState(null);
+  const [katex, setKatex] = useState(() => (md4cFlags.latexMath ?? true) ? getLoadedKaTeX() : null);
   const [parseError, setParseError] = useState(false);
   const {
     underline = false,
@@ -42,7 +45,7 @@ export const EnrichedMarkdownText = ({
     preserveBlankLines = false,
     admonitions = true
   } = md4cFlags;
-  const katex = latexMath ? loadKaTeX() : null;
+  const activeKatex = latexMath ? katex ?? getLoadedKaTeX() : null;
 
   // A regex literal in JSX is a new object every render; re-parse only when its text changes.
   const linkRecognitionRef = useRef(linkRecognition);
@@ -81,7 +84,20 @@ export const EnrichedMarkdownText = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markdown, underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, preserveBlankLines, admonitions, textLinkKey, inlineCodeLinkKey, parsed]);
   useEffect(() => {
-    if (immediate) return;
+    if (immediate) {
+      if (!latexMath || activeKatex || !immediate.ast || !hasMathNode(immediate.ast)) {
+        return;
+      }
+      let cancelled = false;
+      loadKaTeX().then(katexInstance => {
+        if (!cancelled && katexInstance) {
+          setKatex(katexInstance);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     let cancelled = false;
     parseMarkdown(markdown, {
       underline,
@@ -92,16 +108,21 @@ export const EnrichedMarkdownText = ({
       hardSoftBreaks,
       preserveBlankLines,
       admonitions
-    }).then(result => {
-      if (!cancelled) {
-        indexTaskItems(result);
-        markInlineImages(result);
-        setParseError(false);
-        setParsed({
-          markdown,
-          ast: recognizeTextLinks(result, linkRecognitionRef.current?.text, linkRecognitionRef.current?.inlineCode)
-        });
+    }).then(async result => {
+      if (cancelled) return;
+      indexTaskItems(result);
+      markInlineImages(result);
+      const needsKatex = latexMath && hasMathNode(result);
+      const katexInstance = needsKatex ? getLoadedKaTeX() ?? (await loadKaTeX()) : getLoadedKaTeX();
+      if (cancelled) return;
+      setParseError(false);
+      if (katexInstance) {
+        setKatex(katexInstance);
       }
+      setParsed({
+        markdown,
+        ast: recognizeTextLinks(result, linkRecognitionRef.current?.text, linkRecognitionRef.current?.inlineCode)
+      });
     }).catch(error => {
       if (!cancelled) {
         if (__DEV__) {
@@ -109,12 +130,13 @@ export const EnrichedMarkdownText = ({
         }
         setParseError(true);
         setParsed(null);
+        setKatex(null);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [markdown, underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, preserveBlankLines, admonitions, textLinkKey, inlineCodeLinkKey, immediate]);
+  }, [markdown, underline, latexMath, superscript, subscript, highlight, hardSoftBreaks, preserveBlankLines, admonitions, textLinkKey, inlineCodeLinkKey, immediate, activeKatex]);
   const callbacks = useMemo(() => ({
     onLinkPress,
     onLinkLongPress,
@@ -123,13 +145,13 @@ export const EnrichedMarkdownText = ({
     onCodeBlockPress
   }), [onLinkPress, onLinkLongPress, onImagePress, onTaskListItemPress, onCodeBlockPress]);
   const capabilities = useMemo(() => ({
-    katex,
+    katex: activeKatex,
     enableTaskListItemToggle,
     renderers
-  }), [katex, enableTaskListItemToggle, renderers]);
-  const lastChildStyle = useMemo(() => allowTrailingMargin ? normalizedStyle : zeroTrailingMargins(normalizedStyle), [normalizedStyle, allowTrailingMargin]);
+  }), [activeKatex, enableTaskListItemToggle, renderers]);
+  const trailingStyle = useMemo(() => zeroTrailingMargins(normalizedStyle), [normalizedStyle]);
   const styles = useMemo(() => buildStyles(normalizedStyle), [normalizedStyle]);
-  const lastChildStyles = useMemo(() => buildStyles(lastChildStyle), [lastChildStyle]);
+  const trailingStyles = useMemo(() => buildStyles(trailingStyle), [trailingStyle]);
   const wrapperStyle = useMemo(() => ({
     display: 'flex',
     flexDirection: 'column',
@@ -157,7 +179,11 @@ export const EnrichedMarkdownText = ({
     });
   }
   const children = visibleParsed?.ast?.children ?? [];
-  const lastIdx = children.length - 1;
+  const trailing = allowTrailingMargin ? undefined : {
+    nodes: trailingNodes(children.at(-1)),
+    style: trailingStyle,
+    styles: trailingStyles
+  };
   return /*#__PURE__*/_jsx("div", {
     "aria-busy": visibleParsed?.markdown !== markdown,
     className: ENRM_TEXT_CLASS,
@@ -167,8 +193,9 @@ export const EnrichedMarkdownText = ({
     ...domProps,
     children: children.map((child, index) => /*#__PURE__*/_jsx(RenderNode, {
       node: child,
-      style: index === lastIdx ? lastChildStyle : normalizedStyle,
-      styles: index === lastIdx ? lastChildStyles : styles,
+      style: normalizedStyle,
+      styles: styles,
+      trailing: trailing,
       callbacks: callbacks,
       capabilities: capabilities
     }, `${child.type}-${index}`))

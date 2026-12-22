@@ -6,6 +6,7 @@ import {
   type MarkdownClipboardContent,
 } from "@/utils/rich-clipboard";
 import {
+  KATEX_MATHML_SELECTOR,
   MARKDOWN_ADMONITION_TITLE_ATTRIBUTE,
   MARKDOWN_ADMONITION_TYPE_ATTRIBUTE,
   MARKDOWN_COPY_IMAGE_SOURCES_ATTRIBUTE,
@@ -16,10 +17,13 @@ import {
   MARKDOWN_COPY_LANGUAGE_ATTRIBUTE,
   MARKDOWN_COPY_LIST_MARKER_ATTRIBUTE,
   MARKDOWN_COPY_LIST_START_ATTRIBUTE,
+  MARKDOWN_COPY_LINK_TITLE_ATTRIBUTE,
   MARKDOWN_COPY_SRC_ATTRIBUTE,
   MARKDOWN_COPY_TAG_ATTRIBUTE,
   MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE,
   MARKDOWN_COPY_UNWRAP_ATTRIBUTE,
+  MARKDOWN_MATH_DISPLAY_ATTRIBUTE,
+  MARKDOWN_MATH_SOURCE_ATTRIBUTE,
   TRAILING_CODE_LINE_BREAKS,
 } from "./markup";
 
@@ -30,7 +34,6 @@ const messageRowSelector = (messageId: string) => `[data-message-id="${CSS.escap
 const CODE_BLOCK_SELECTOR = `pre, [${MARKDOWN_COPY_TAG_ATTRIBUTE}="pre"]`;
 const CODE_REGION_SELECTOR = `${CODE_BLOCK_SELECTOR}, code, [${MARKDOWN_COPY_TAG_ATTRIBUTE}="code"]`;
 const IMAGE_FRAME_SELECTOR = `img, [${MARKDOWN_COPY_TAG_ATTRIBUTE}="img"]`;
-const RENDERED_MATH_SELECTOR = '[role="math"]:has(> .katex, > .katex-display)';
 
 const SEMANTIC_TAGS =
   "p,blockquote,br,code,pre,h1,h2,h3,h4,h5,h6,hr,img,li,ol,ul,strong,em,s,del,table,thead,tbody,tr,th,td";
@@ -105,6 +108,17 @@ function createTurndown(flavor: "markdown" | "plain"): TurndownService {
         .toUpperCase();
       const body = content.replace(/^\n+|\n+$/g, "");
       return `\n\n${`[!${type}]\n${body}`.replace(/^/gm, "> ")}\n\n`;
+    },
+  });
+  // Rendered math copies back as `$tex$` (inline) or `$$\ntex\n$$` (block).
+  turndown.addRule("mathSource", {
+    filter: (node) => node.hasAttribute(MARKDOWN_MATH_SOURCE_ATTRIBUTE),
+    replacement: (_content, node) => {
+      const element = node as Element;
+      const source = element.getAttribute(MARKDOWN_MATH_SOURCE_ATTRIBUTE) ?? "";
+      const isBlock = element.getAttribute(MARKDOWN_MATH_DISPLAY_ATTRIBUTE) === "block";
+      const formatted = flavor === "markdown" ? turndown.escape(source) : source;
+      return isBlock ? `\n\n${formatted}\n\n` : formatted;
     },
   });
   turndown.addRule("gfmStrikethrough", {
@@ -215,7 +229,9 @@ export function createAssistantSelectionClipboardContent(
 // whole equation so the result includes operators, subscripts and delimiters.
 function includeSelectedEquations(range: Range): Range {
   const equationAt = (node: Node) =>
-    (node instanceof Element ? node : node.parentElement)?.closest(RENDERED_MATH_SELECTOR);
+    (node instanceof Element ? node : node.parentElement)?.closest(
+      `[${MARKDOWN_MATH_SOURCE_ATTRIBUTE}]`,
+    );
   const start = equationAt(range.startContainer);
   const end = equationAt(range.endContainer);
   if (!start && !end) return range;
@@ -426,12 +442,19 @@ function nodeAtPath(root: Node, path: number[]): Node {
 }
 
 function removeUnselectedSemantics(range: Range, source: Element, clone: Element): void {
-  const selector = `[${MARKDOWN_COPY_TAG_ATTRIBUTE}], a, ${SEMANTIC_TAGS}`;
+  const selector = `[${MARKDOWN_COPY_TAG_ATTRIBUTE}], [${MARKDOWN_MATH_SOURCE_ATTRIBUTE}], a, ${SEMANTIC_TAGS}`;
   const originals = Array.from(source.querySelectorAll(selector));
   const copies = Array.from(clone.querySelectorAll(selector));
 
   originals.forEach((original, index) => {
     const copy = copies[index];
+    if (original.hasAttribute(MARKDOWN_MATH_SOURCE_ATTRIBUTE)) {
+      if (copy && (!range.intersectsNode(original) || !hasSelectedAllContents(range, original))) {
+        copy.removeAttribute(MARKDOWN_MATH_SOURCE_ATTRIBUTE);
+        copy.removeAttribute(MARKDOWN_MATH_DISPLAY_ATTRIBUTE);
+      }
+      return;
+    }
     if (copy) copySemanticAttributes(original, copy);
     if (!copy || shouldPreserveSemanticElement(range, original)) {
       if (copy) {
@@ -454,6 +477,9 @@ function removeUnselectedSemantics(range: Range, source: Element, clone: Element
 function shouldPreserveSemanticElement(range: Range, element: Element): boolean {
   if (!range.intersectsNode(element)) {
     return false;
+  }
+  if (element.hasAttribute(MARKDOWN_MATH_SOURCE_ATTRIBUTE)) {
+    return hasSelectedAllContents(range, element);
   }
   const tag = semanticTag(element);
   // An image has no part to select, so touching it selects all of it.
@@ -605,7 +631,9 @@ function selectsNothingOutside(range: Range, element: Element): boolean {
 
 function hasMarkdownContent(fragment: DocumentFragment, includeIgnored: boolean): boolean {
   if (!includeIgnored) {
-    for (const ignored of fragment.querySelectorAll(`[${MARKDOWN_COPY_IGNORE_ATTRIBUTE}]`)) {
+    for (const ignored of fragment.querySelectorAll(
+      `[${MARKDOWN_COPY_IGNORE_ATTRIBUTE}], ${KATEX_MATHML_SELECTOR}`,
+    )) {
       ignored.remove();
     }
   }
@@ -696,25 +724,31 @@ function selectedMessageParts(range: Range): SelectedMessagePart[] | null {
   });
 }
 
-function restoreEquationSource(container: HTMLElement): void {
-  for (const equation of container.querySelectorAll(RENDERED_MATH_SELECTOR)) {
-    const tex = equation.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
-    if (!tex) continue;
-    if (equation.querySelector(":scope > .katex-display")) {
-      const paragraph = document.createElement("p");
-      paragraph.textContent = `$$${tex.trim()}$$`;
-      equation.replaceWith(paragraph);
-    } else {
-      equation.replaceWith(`$${tex}$`);
+function restoreMathSources(container: HTMLElement): void {
+  for (const math of container.querySelectorAll(`[${MARKDOWN_MATH_SOURCE_ATTRIBUTE}]`)) {
+    const source = math.getAttribute(MARKDOWN_MATH_SOURCE_ATTRIBUTE);
+    if (source !== null) {
+      math.textContent = source;
+    }
+  }
+}
+
+function restoreLinkTitles(container: HTMLElement): void {
+  for (const link of container.querySelectorAll(`a[${MARKDOWN_COPY_LINK_TITLE_ATTRIBUTE}]`)) {
+    const title = link.getAttribute(MARKDOWN_COPY_LINK_TITLE_ATTRIBUTE);
+    link.removeAttribute(MARKDOWN_COPY_LINK_TITLE_ATTRIBUTE);
+    if (title !== null && !link.hasAttribute("title")) {
+      link.setAttribute("title", title);
     }
   }
 }
 
 function restoreMarkdownElements(container: HTMLElement): void {
-  for (const ignored of container.querySelectorAll(`[${MARKDOWN_COPY_IGNORE_ATTRIBUTE}]`)) {
+  for (const ignored of container.querySelectorAll(
+    `[${MARKDOWN_COPY_IGNORE_ATTRIBUTE}], ${KATEX_MATHML_SELECTOR}`,
+  )) {
     ignored.remove();
   }
-  restoreEquationSource(container);
 
   const marked = Array.from(container.querySelectorAll(`[${MARKDOWN_COPY_TAG_ATTRIBUTE}]`));
   for (const element of marked.toReversed()) {
@@ -762,7 +796,12 @@ function restoreMarkdownElements(container: HTMLElement): void {
     element.replaceWith(...element.childNodes);
   }
 
-  const presentational = Array.from(container.querySelectorAll("div, span"));
+  restoreMathSources(container);
+  restoreLinkTitles(container);
+
+  const presentational = Array.from(
+    container.querySelectorAll(`div, span:not([${MARKDOWN_MATH_SOURCE_ATTRIBUTE}])`),
+  );
   for (const element of presentational.toReversed()) {
     element.replaceWith(...element.childNodes);
   }

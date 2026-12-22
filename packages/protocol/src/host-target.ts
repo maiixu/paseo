@@ -2,6 +2,7 @@ import { parseConnectionOfferFromUrl, type ConnectionOffer } from "./connection-
 import {
   buildDaemonWebSocketUrl,
   buildRelayWebSocketUrl,
+  isLocalWebSocketUrl,
   normalizeHostPort,
   parseConnectionUri,
   parseRelayConnectionUri,
@@ -25,7 +26,9 @@ export type HostTarget =
  * host routed through the daemon that `via` dials. `originPassword` authenticates
  * the client session to that origin daemon.
  */
-export type HostTransportSpec = string | { via: string; serverId: string; originPassword?: string };
+export type HostTransportSpec =
+  | string
+  | { via: string; serverId: string; originServerId?: string; originPassword?: string };
 
 /** The shared saved-host and CLI grammar. Errors never echo credential-bearing input. */
 export function parseHostTarget(input: string): HostTarget {
@@ -41,17 +44,11 @@ export function parseHostTarget(input: string): HostTarget {
   }
 }
 /**
- * The listen address a daemon on this machine records (`host:port`, `unix://`,
- * `pipe://`) when it serves this target, or null for targets that reach the
- * daemon through SSH or a relay.
+ * True when the connection's bytes never leave this machine. An SSH target dials a
+ * loopback tunnel, and a relay forwards elsewhere, so neither is local.
  */
-export function localListenOfHostTarget(target: HostTarget): string | null {
-  if (target.kind !== "socket" || target.offer) return null;
-  if (target.socketPath) {
-    return `${target.url.startsWith("ws+unix:") ? "unix" : "pipe"}://${target.socketPath}`;
-  }
-  const url = new URL(target.url);
-  return `${url.hostname}:${url.port || (url.protocol === "wss:" ? 443 : 80)}`;
+export function isLocalHostTarget(target: HostTarget): boolean {
+  return target.kind === "socket" && !target.offer && isLocalWebSocketUrl(target.url);
 }
 
 function parse(input: string): HostTarget {
@@ -99,6 +96,7 @@ function relayTarget(offer: ConnectionOffer, password?: string): HostTarget {
     url: buildRelayWebSocketUrl({
       endpoint,
       serverId: offer.serverId,
+      ...(offer.v === 3 ? { routeId: offer.relay.routeId } : {}),
       role: "client",
       useTls: offer.relay.useTls ?? shouldUseTlsForDefaultHostedRelay(offer.relay.endpoint),
     }),

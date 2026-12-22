@@ -1,7 +1,7 @@
 import { withUnistyles } from "react-native-unistyles";
 import { useStore } from "zustand";
 import { providerSnapshotIcons } from "@/data/provider-icons";
-import { Bot } from "lucide-react-native";
+import Bot from "lucide-react-native/icons/bot";
 import { createElement, useCallback, type ComponentType } from "react";
 import { SvgXml } from "react-native-svg";
 import { TERMINAL_PROFILE_ICON_NAMES } from "@getpaseo/protocol/provider-icon-names";

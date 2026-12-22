@@ -135,14 +135,13 @@ it.each(["$100", "costs $50 to $100", "$10 and $20", "$1.50 / $2.00", "$HOME", "
   },
 );
 
-it("parses inline math next to currency and treats other LaTeX delimiters as Markdown escapes", async () => {
+it("parses dollar and escaped LaTeX delimiters while preserving currency", async () => {
   renderMarkdown({
     text: String.raw`Costs $50. Then $x+1$. Also \(x\) and \[y\].`,
     softBreaks: "join",
   });
-  await expect.poll(equationSources).toEqual(["x+1"]);
+  await expect.poll(equationSources).toEqual(["x+1", "x", "y"]);
   expect(container.textContent).toContain("Costs $50.");
-  expect(container.textContent).toContain("Also (x) and [y].");
 });
 
 it("keeps dollars in inline code and fenced code", async () => {
@@ -205,7 +204,7 @@ it("copies the TeX once for selections containing inline and display math", asyn
   const selection = window.getSelection()!;
   selection.selectAllChildren(container);
   const content = createAssistantSelectionClipboardContent(selection);
-  expect(content?.plainText).toBe(`Before $${inline}$ after.\n\n$$${display}$$\n\nDone.`);
+  expect(content?.plainText).toBe(`Before $${inline}$ after.\n\n$$\n${display}\n$$\n\nDone.`);
   expect(content?.html).toContain(display);
   expect(content?.html).not.toContain("katex");
 

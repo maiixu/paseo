@@ -1,20 +1,12 @@
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { it, expect, vi } from "vitest";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ResourceDecisions, createResourceDecisionRecorder } from "./resource-decisions.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import type { ManagedAgent } from "./agent-manager.js";
 it("records real dispatch evidence and later state without private configuration", async () => {
-  const home = mkdtempSync(join(tmpdir(), "resource-decisions-"));
+  const home = createTempDirSync("resource-decisions-");
   try {
     const agent = {
       id: "task-a",
@@ -47,7 +39,7 @@ it("records real dispatch evidence and later state without private configuration
     ).toEqual(["idle", "running", "error"]);
     expect(statSync(file).mode & 0o777).toBe(0o600);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   }
 });
 
@@ -62,7 +54,7 @@ function journalAgent(id: string, lifecycle: string): ManagedAgent {
 }
 
 it("loads an empty journal file and keeps recording", async () => {
-  const home = mkdtempSync(join(tmpdir(), "resource-decisions-"));
+  const home = createTempDirSync("resource-decisions-");
   try {
     const dir = join(home, "resource-decisions");
     mkdirSync(dir, { recursive: true });
@@ -77,12 +69,12 @@ it("loads an empty journal file and keeps recording", async () => {
       .map((line) => JSON.parse(line));
     expect(rows.map((row) => row.status)).toEqual(["idle", "running"]);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   }
 });
 
 it("skips a truncated last line, keeps earlier state, and appends on a fresh line", async () => {
-  const home = mkdtempSync(join(tmpdir(), "resource-decisions-"));
+  const home = createTempDirSync("resource-decisions-");
   try {
     const first = await ResourceDecisions.open(home);
     await first.dispatch(journalAgent("a", "idle"));
@@ -104,7 +96,7 @@ it("skips a truncated last line, keeps earlier state, and appends on a fresh lin
       ["c", "idle"],
     ]);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   }
 });
 
@@ -135,7 +127,7 @@ const observedUsage = {
 };
 
 it("journals create -> run -> idle even when usage discovery settles after the run", async () => {
-  const home = mkdtempSync(join(tmpdir(), "resource-decisions-"));
+  const home = createTempDirSync("resource-decisions-");
   try {
     const decisions = await ResourceDecisions.open(home);
     const usage = deferred<typeof observedUsage>();
@@ -162,12 +154,12 @@ it("journals create -> run -> idle even when usage discovery settles after the r
     expect(rows[0].observationState).toBe("pending");
     expect(rows[3].observation.resources[0].allowance).toBe("remaining");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   }
 });
 
 it("records an unavailable observation when discovery fails", async () => {
-  const home = mkdtempSync(join(tmpdir(), "resource-decisions-"));
+  const home = createTempDirSync("resource-decisions-");
   try {
     const decisions = await ResourceDecisions.open(home);
     createResourceDecisionRecorder({
@@ -184,12 +176,12 @@ it("records an unavailable observation when discovery fails", async () => {
       unavailableReason: "error",
     });
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   }
 });
 
 it("records an unavailable observation when discovery outlasts the timeout", async () => {
-  const home = mkdtempSync(join(tmpdir(), "resource-decisions-"));
+  const home = createTempDirSync("resource-decisions-");
   vi.useFakeTimers();
   try {
     const decisions = await ResourceDecisions.open(home);
@@ -209,7 +201,7 @@ it("records an unavailable observation when discovery outlasts the timeout", asy
     });
   } finally {
     vi.useRealTimers();
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   }
 });
 

@@ -1,5 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createTempDirSync, removeTempDirSync } from "../../../test-utils/temp-dir.js";
 import path from "node:path";
 import pino from "pino";
 import { expect, test } from "vitest";
@@ -147,7 +146,7 @@ test("routed accounts replace the default-home report and preserve other provide
 });
 
 test("a broken router config yields one sanitized error report and keeps plugin reports", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "paseo-usage-router-"));
+  const dir = createTempDirSync("paseo-usage-router-");
   const configPath = path.join(dir, "missing-router-config.json");
   try {
     const router = new AccountRouterUsage({
@@ -196,7 +195,7 @@ test("a broken router config yields one sanitized error report and keeps plugin 
       payload: { requestId: "r", error: null },
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTempDirSync(dir);
   }
 });
 

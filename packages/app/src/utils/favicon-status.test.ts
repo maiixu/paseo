@@ -153,3 +153,18 @@ describe("global favicon", () => {
     expect(select({ sessions: { srv: { ...state.sessions.srv, workspaces } } })).toBe("none");
   });
 });
+
+it("stays quiet for an idle agent that only has background work", () => {
+  const select = createFaviconStatusSelector();
+  expect(
+    select(
+      stateWith(
+        agent({
+          id: "a",
+          status: "idle",
+          backgroundWork: { count: 1, runningCount: 1 },
+        } as Partial<Agent> & { id: string }),
+      ),
+    ),
+  ).toBe("none");
+});

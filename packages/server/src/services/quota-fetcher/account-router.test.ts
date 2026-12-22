@@ -1,5 +1,5 @@
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -16,7 +16,7 @@ async function ledger(owner: string, phase = "idle") {
   await writeFile(join(root, "threads", `${thread}.json`), JSON.stringify({ owner, phase }));
 }
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "paseo-account-usage-"));
+  root = await createTempDir("paseo-account-usage-");
   now = 1_800_000_000_000;
   calls = [];
   for (const alias of ["plus", "pro"]) {
@@ -67,7 +67,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
-  await rm(root, { recursive: true, force: true });
+  await removeTempDir(root);
 });
 
 it("reads each account only from its explicit home and labels actual quota windows", async () => {

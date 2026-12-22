@@ -3,6 +3,7 @@ import {
   loadPersistedConfig,
   savePersistedConfigAsync,
   loadPersistedConfigAsync,
+  type DaemonMcpServerConfig,
   type PersistedConfig,
 } from "./persisted-config.js";
 import { ProviderOverrideSchema } from "./agent/provider-launch-config.js";
@@ -603,6 +604,10 @@ function withNormalizedProvidersShownModels(
   );
 }
 
+export interface DaemonPasswordReloadOwner {
+  reloadFromPersisted(persistedHash: string | undefined): { changed: boolean };
+}
+
 export class DaemonConfigStore {
   private mutations: Promise<unknown> = Promise.resolve();
   private current: MutableDaemonConfig;
@@ -615,6 +620,7 @@ export class DaemonConfigStore {
   private readonly reloadSource: DaemonConfigReloadSource | undefined;
   private readonly startupPersisted: PersistedConfig;
   private readonly speechOwner: SpeechSettingsOwner | undefined;
+  private passwordOwner?: DaemonPasswordReloadOwner;
   private listeners?: ReturnType<typeof createDaemonListeners>;
   private lastKnownPersisted: PersistedConfig;
 
@@ -707,6 +713,7 @@ export class DaemonConfigStore {
         ),
       ),
     );
+    assertPluginsDisableAllowed(next);
 
     const configChanged = !isEqualValue(this.current, next);
 
@@ -768,6 +775,20 @@ export class DaemonConfigStore {
     this.listeners = listeners;
   }
 
+  public attachPasswordOwner(owner: DaemonPasswordReloadOwner): void {
+    this.passwordOwner = owner;
+  }
+
+  public persistAuthPasswordHash(hash: string | null): Promise<void> {
+    return this.enqueue(async () => {
+      const persisted = await loadPersistedConfigAsync(this.paseoHome, this.logger);
+      const nextPersisted = applyAuthPasswordHashToPersisted(persisted, hash);
+      const knownNext = applyAuthPasswordHashToPersisted(this.lastKnownPersisted, hash);
+      await savePersistedConfigAsync(this.paseoHome, nextPersisted, this.logger);
+      this.lastKnownPersisted = knownNext;
+    });
+  }
+
   public setTailscaleEnabled(
     enabled: boolean,
     localEndpoint: string | undefined,
@@ -821,6 +842,7 @@ export class DaemonConfigStore {
       plugins: this.current.plugins,
       ...this.readSpeech(persisted),
     });
+    assertPluginsDisableAllowed(desired);
     const changedSinceLastApply = diffPaths(this.lastKnownPersisted, persisted);
     const overrideControlledPaths = compactOwnedPaths(
       changedSinceLastApply.filter((path) =>
@@ -849,9 +871,18 @@ export class DaemonConfigStore {
     });
     const listenChange = await this.listeners?.apply(resolved.listen ?? persisted.daemon?.listen);
     if (listenChange?.applied) appliedPaths.push("daemon.listen");
+    const passwordOverrideControlled = resolved.overrideControlledPaths.some((owner) =>
+      pathBelongsTo("daemon.auth.password", owner),
+    );
+    const passwordChange =
+      this.passwordOwner && !passwordOverrideControlled
+        ? this.passwordOwner.reloadFromPersisted(persisted.daemon?.auth?.password)
+        : null;
+    if (passwordChange?.changed) appliedPaths.push("daemon.auth.password");
     const restartRequiredPaths = compactOwnedPaths(
       diffPaths(this.startupPersisted, persisted).filter((path) => {
         if (path === "daemon.listen" && listenChange) return false;
+        if (this.passwordOwner && pathBelongsTo(path, "daemon.auth.password")) return false;
         if (path === "$schema" || path === "version") return false;
         if (RELOADABLE_PATHS.some((owner) => pathBelongsTo(path, owner))) return false;
         if (this.speechOwner && SPEECH_PERSISTED_PATHS.some((owner) => pathBelongsTo(path, owner)))
@@ -994,6 +1025,30 @@ export class DaemonConfigStore {
     return result;
   }
 
+  /** MCP Server settings stay out of the mutable config: its own RPCs own them. */
+  public readMcpServer(): DaemonMcpServerConfig {
+    return this.lastKnownPersisted.daemon?.mcpServer ?? {};
+  }
+
+  /**
+   * Reads, changes, and saves the MCP Server settings as one queued step, so overlapping changes
+   * each apply to the result of the one before. A `change` that throws saves nothing.
+   */
+  public updateMcpServer(
+    change: (current: DaemonMcpServerConfig) => DaemonMcpServerConfig,
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      const persisted = await loadPersistedConfigAsync(this.paseoHome, this.logger);
+      const config = change(persisted.daemon?.mcpServer ?? {});
+      const withMcpServer = (source: PersistedConfig): PersistedConfig => ({
+        ...source,
+        daemon: { ...source.daemon, mcpServer: config },
+      });
+      await savePersistedConfigAsync(this.paseoHome, withMcpServer(persisted), this.logger);
+      this.lastKnownPersisted = withMcpServer(this.lastKnownPersisted);
+    });
+  }
+
   public readServicePorts(): Promise<NonNullable<PersistedConfig["worktrees"]>["servicePorts"]> {
     return this.enqueue(
       async () =>
@@ -1019,6 +1074,27 @@ export class DaemonConfigStore {
     await savePersistedConfigAsync(this.paseoHome, nextPersisted, this.logger);
     return { previous: persisted, knownNext };
   }
+}
+
+function applyAuthPasswordHashToPersisted(
+  persisted: PersistedConfig,
+  hash: string | null,
+): PersistedConfig {
+  const nextDaemon: NonNullable<PersistedConfig["daemon"]> = { ...persisted.daemon };
+  if (hash !== null) {
+    nextDaemon.auth = { ...nextDaemon.auth, password: hash };
+  } else if (nextDaemon.auth) {
+    const { password: _removed, ...restAuth } = nextDaemon.auth;
+    if (Object.keys(restAuth).length > 0) {
+      nextDaemon.auth = restAuth;
+    } else {
+      delete nextDaemon.auth;
+    }
+  }
+  const { daemon: _prevDaemon, ...restPersisted } = persisted;
+  return Object.keys(nextDaemon).length > 0
+    ? { ...restPersisted, daemon: nextDaemon }
+    : restPersisted;
 }
 
 function mergeMutablePatchIntoPersistedConfig(params: {
@@ -1052,6 +1128,24 @@ function mergeMutablePatchIntoPersistedConfig(params: {
 }
 
 type PluginSources = NonNullable<MutableDaemonConfig["plugins"]>;
+
+function enabledRequiredPluginIds(plugins: MutableDaemonConfig["plugins"]): string[] {
+  return Object.entries(plugins ?? {})
+    .filter(([, source]) => source.enabled !== false && source.required === true)
+    .map(([pluginId]) => pluginId)
+    .sort((left, right) => left.localeCompare(right));
+}
+
+function assertPluginsDisableAllowed(
+  config: Pick<MutableDaemonConfig, "pluginsEnabled" | "plugins">,
+): void {
+  if (config.pluginsEnabled === true) return;
+  const requiredIds = enabledRequiredPluginIds(config.plugins);
+  if (requiredIds.length === 0) return;
+  throw new Error(
+    `Cannot disable plugins while required plugins are enabled: ${requiredIds.join(", ")}. Clear their required flag or disable them first.`,
+  );
+}
 
 // The daemon never reloads plugin entries from config.json, so its copy can be stale. Writing only
 // the entries this patch changed keeps entries other writers put on disk until the next restart.
