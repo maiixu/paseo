@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { ModelResetProvider } from "@/usage/model-reset-label";
 import { useTranslation } from "react-i18next";
 import { FlatList, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -255,7 +256,15 @@ type SearchEntry =
   | { kind: "item"; key: string; item: ModelPickerListItem<AgentProfilePickerRow> };
 
 /** The compact model picker's body; its search is a `SheetSearchDock` in the sheet's footer. */
-export function MobileModelPageView({
+export function MobileModelPageView(props: MobileModelPageViewProps) {
+  return (
+    <ModelResetProvider serverId={props.serverId}>
+      <MobileModelPageContent {...props} />
+    </ModelResetProvider>
+  );
+}
+
+function MobileModelPageContent({
   page,
   selectedProvider,
   selectedModel,
@@ -540,14 +549,16 @@ export function CollapsibleProfilesCard({
       />
       {expanded && items.length > 0 ? (
         <IndependentScrollBoundary>
-          <SectionItemList
-            items={items}
-            selectedIndex={null}
-            renderItem={renderItem}
-            fill={false}
-            viewportHeight={viewportHeight}
-            testID="agent-controls-profiles-list"
-          />
+          <ModelResetProvider serverId={serverId}>
+            <SectionItemList
+              items={items}
+              selectedIndex={null}
+              renderItem={renderItem}
+              fill={false}
+              viewportHeight={viewportHeight}
+              testID="agent-controls-profiles-list"
+            />
+          </ModelResetProvider>
         </IndependentScrollBoundary>
       ) : null}
     </SettingsCard>

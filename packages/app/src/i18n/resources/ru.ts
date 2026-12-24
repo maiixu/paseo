@@ -2832,6 +2832,7 @@ export const ru: TranslationResources = {
       noSuccessfulUpdate: "Успешных обновлений нет",
       resetTimePassed: "Время сброса прошло",
       resettingNow: "сброс сейчас",
+      quotaReset: "Сброс {{time}}",
       resetsIn: "сброс через {{duration}}",
       retryingIn: "Повтор через {{duration}}",
       deferredRetry: "Лимит запросов · повтор через {{duration}}",

@@ -2824,6 +2824,7 @@ export const ar: TranslationResources = {
       noSuccessfulUpdate: "لا يوجد تحديث ناجح",
       resetTimePassed: "مضى وقت إعادة التعيين",
       resettingNow: "تتم إعادة التعيين الآن",
+      quotaReset: "إعادة التعيين {{time}}",
       resetsIn: "تتم إعادة التعيين خلال {{duration}}",
       retryingIn: "إعادة المحاولة خلال {{duration}}",
       deferredRetry: "تم بلوغ حد المعدل · إعادة المحاولة خلال {{duration}}",

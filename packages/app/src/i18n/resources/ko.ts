@@ -2805,6 +2805,7 @@ export const ko: TranslationResources = {
       noSuccessfulUpdate: "성공한 업데이트가 없습니다",
       resetTimePassed: "초기화 시간이 지났습니다",
       resettingNow: "지금 재설정 중",
+      quotaReset: "{{time}} 재설정",
       resetsIn: "{{duration}} 후 재설정",
       retryingIn: "{{duration}} 후 다시 시도",
       deferredRetry: "요청 한도 초과 · {{duration}} 후 다시 시도",

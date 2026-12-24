@@ -9,6 +9,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { useModelResetLabel } from "@/usage/model-reset-label";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
@@ -895,7 +896,9 @@ export function ModelRow({
     [row.provider, serverId],
   );
 
-  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : row.description;
+  const resetLabel = useModelResetLabel(row);
+  let description = showProviderLabel ? buildProviderQualifiedDescription(row) : row.description;
+  if (resetLabel) description = showProviderLabel ? row.providerLabel : undefined;
   const primary = profiledRows[profiledRows.length - 1];
 
   const handleCreateProfile = useCallback(() => {
@@ -1043,6 +1046,7 @@ export function ModelRow({
               </Text>
             ) : null}
           </View>
+          {resetLabel}
           <View style={styles.browserRowTrailing}>
             <View style={styles.browserRowSelection}>
               {isSelected ? (

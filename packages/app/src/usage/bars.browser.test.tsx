@@ -233,7 +233,10 @@ it("distinguishes a low Antigravity balance from a reached limit in either displ
         expect(container.textContent).not.toMatch(/100% used|May have run out|Limit reached/);
       } else {
         expect(container.textContent).not.toContain("<1% left");
-        if (!remainingPct) expect(container.textContent).toContain("Limit reached");
+        if (!remainingPct) {
+          expect(container.textContent).not.toContain("Limit reached");
+          expect(container.textContent).toContain(displayAs === "used" ? "100% used" : "0% left");
+        }
       }
     }
   }

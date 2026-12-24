@@ -2806,6 +2806,7 @@ export const en = {
       noSuccessfulUpdate: "No successful update",
       resetTimePassed: "Reset time passed",
       resettingNow: "resetting now",
+      quotaReset: "Resets {{time}}",
       resetsIn: "resets in {{duration}}",
       retryingIn: "Retrying in {{duration}}",
       deferredRetry: "Rate limited · retrying in {{duration}}",

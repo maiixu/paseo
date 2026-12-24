@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ModelResetProvider, useModelResetLabel } from "@/usage/model-reset-label";
 import { useTranslation } from "react-i18next";
 import { FlatList, ScrollView, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -352,7 +353,7 @@ function ModelPickerBody({
   return (
     <View style={styles.root} testID="model-picker">
       <InlineHeaderView header={header} />
-      {body}
+      <ModelResetProvider serverId={serverId}>{body}</ModelResetProvider>
     </View>
   );
 }
@@ -929,6 +930,7 @@ export function ModelPickerItemRow({
         return null;
     }
   }, [item, serverId]);
+  const profileReset = useModelResetLabel(item.kind === "profile" ? item.profile : null);
   const handleFocus = useCallback(() => onActivate(item.key), [item.key, onActivate]);
   const handlePress = useCallback(() => {
     switch (item.kind) {
@@ -968,7 +970,8 @@ export function ModelPickerItemRow({
     return (
       <ModelBrowserRow
         label={item.profile.name}
-        description={item.profile.summary}
+        description={profileReset ? undefined : item.profile.summary}
+        trailingSlot={profileReset}
         active={active}
         onPress={handlePress}
         onFocus={handleFocus}

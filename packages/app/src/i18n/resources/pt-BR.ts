@@ -2817,6 +2817,7 @@ export const ptBR: TranslationResources = {
       noSuccessfulUpdate: "Nenhuma atualização bem-sucedida",
       resetTimePassed: "O horário de redefinição passou",
       resettingNow: "redefinindo agora",
+      quotaReset: "Redefine {{time}}",
       resetsIn: "redefine em {{duration}}",
       retryingIn: "Nova tentativa em {{duration}}",
       deferredRetry: "Limite de taxa · nova tentativa em {{duration}}",

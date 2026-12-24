@@ -42,7 +42,8 @@ export function UsageWindowBar({
   // The router skips tiny positive balances. A rounded 100% and a pace
   // estimate would obscure the difference between those and a hard limit.
   const low = antigravity && remaining != null && remaining > 0 && remaining < 1;
-  const forecast = low ? null : formatPace(pace, now, t);
+  const forecast =
+    low || (antigravity && pace.kind === "reached") ? null : formatPace(pace, now, t);
   const countdown = formatResetLabel(window.resetsAt, retained, now, t);
   const exactTime = formatResetTime(window.resetsAt, now, t);
 

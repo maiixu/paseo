@@ -2835,6 +2835,7 @@ export const es: TranslationResources = {
       noSuccessfulUpdate: "No hay actualizaciones correctas",
       resetTimePassed: "Pasó la hora de restablecimiento",
       resettingNow: "se restablece ahora",
+      quotaReset: "Se restablece {{time}}",
       resetsIn: "se restablece en {{duration}}",
       retryingIn: "Se reintentará en {{duration}}",
       deferredRetry: "Límite de solicitudes · reintento en {{duration}}",

@@ -2803,6 +2803,7 @@ export const ja: TranslationResources = {
       noSuccessfulUpdate: "正常な更新はまだありません",
       resetTimePassed: "リセット時刻を過ぎています",
       resettingNow: "まもなくリセット",
+      quotaReset: "{{time}}にリセット",
       resetsIn: "{{duration}}後にリセット",
       retryingIn: "{{duration}}後に再試行",
       deferredRetry: "レート制限中 · {{duration}}後に再試行",

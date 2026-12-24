@@ -2760,6 +2760,7 @@ export const zhCN: TranslationResources = {
       noSuccessfulUpdate: "尚无成功更新",
       resetTimePassed: "重置时间已过",
       resettingNow: "正在重置",
+      quotaReset: "{{time}} 重置",
       resetsIn: "将在 {{duration}}后重置",
       retryingIn: "将在 {{duration}}后重试",
       deferredRetry: "触发限流 · 将在 {{duration}}后重试",

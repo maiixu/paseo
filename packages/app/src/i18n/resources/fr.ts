@@ -2853,6 +2853,7 @@ export const fr: TranslationResources = {
       noSuccessfulUpdate: "Aucune mise à jour réussie",
       resetTimePassed: "Heure de réinitialisation dépassée",
       resettingNow: "réinitialisation en cours",
+      quotaReset: "Réinitialisation {{time}}",
       resetsIn: "se réinitialise dans {{duration}}",
       retryingIn: "Nouvel essai dans {{duration}}",
       deferredRetry: "Limite de débit · nouvel essai dans {{duration}}",
