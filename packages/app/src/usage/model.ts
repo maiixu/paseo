@@ -294,6 +294,50 @@ export function resolveUsageView(
   return { kind: "loading" };
 }
 
+// Native CLI and ACP hash different account keys. Only collapse an unambiguous
+// pair when the native buckets cover every model snapshot at the same reset.
+// Keep the raw reports for refresh, settings, pins and multi-account hosts.
+export function usageCards(reports: UsageReportEntry[]): UsageReportEntry[] {
+  const native = reports.filter((entry) => entry.sourceId === "antigravity-cli");
+  const fallback = reports.filter((entry) => entry.sourceId === "antigravity");
+  if (!native.length || !fallback.length) return reports;
+  const primary = native[0].report;
+  const secondary = fallback[0].report;
+  if (
+    native.length === 1 &&
+    fallback.length === 1 &&
+    primary.status === "available" &&
+    !native[0].forecastStale &&
+    secondary.status === "available" &&
+    secondary.windows.length > 0 &&
+    secondary.windows.every((snapshot) => {
+      const family = /^models:(claude|gemini)-/.exec(snapshot.id)?.[1];
+      const modelUsed = usedPercent(snapshot);
+      return (
+        family != null &&
+        primary.windows.some((bucket) => {
+          const bucketUsed = usedPercent(bucket);
+          // A manual CLI reading can lag the automatic model snapshot.
+          // Allow only floating-point noise between known balances.
+          return (
+            bucket.id.startsWith(family === "claude" ? "3p-" : "gemini-") &&
+            bucketUsed != null &&
+            (modelUsed == null || Math.abs(modelUsed - bucketUsed) < 0.00001) &&
+            Date.parse(bucket.resetsAt ?? "") === Date.parse(snapshot.resetsAt ?? "")
+          );
+        })
+      );
+    })
+  ) {
+    return reports.filter((entry) => entry !== fallback[0]);
+  }
+  return reports.map((entry) =>
+    entry.sourceId === "antigravity"
+      ? { ...entry, sourceLabel: entry.sourceLabel + " · ACP" }
+      : entry,
+  );
+}
+
 /** What a meter popover shows of its agent's usage: nothing while the host cannot say. */
 export type AgentUsageView =
   | { kind: "none" }
@@ -317,7 +361,9 @@ export function resolveAgentUsageView(
     return { kind: "error", message: t("providerUsage.agentError", { reason }) };
   }
   if (query.data) {
-    return query.data.length === 0 ? { kind: "none" } : { kind: "ready", reports: query.data };
+    return query.data.length === 0
+      ? { kind: "none" }
+      : { kind: "ready", reports: usageCards(query.data) };
   }
   return { kind: "loading" };
 }

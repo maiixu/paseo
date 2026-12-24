@@ -207,3 +207,44 @@ it("wraps the forecast below the countdown in a narrow French card instead of ov
   const forecast = textBounds("épuisement prévu");
   expect(forecast.left >= countdown.right || forecast.top >= countdown.bottom).toBe(true);
 });
+
+it("distinguishes a low Antigravity balance from a reached limit in either display mode", () => {
+  const now = Date.now();
+  for (const displayAs of ["used", "remaining"] as const) {
+    for (const remainingPct of [0.007095, 0.008, 0, 1]) {
+      const reading = quotaReading(now, remainingPct);
+      act(() =>
+        root.render(
+          <UsageWindowBar
+            antigravity
+            window={reading}
+            forecastAt={new Date(now - 2000).toISOString()}
+            displayAs={displayAs}
+            pinnable={false}
+            pinned={false}
+            onTogglePin={ignorePin}
+            pinLabel=""
+            pinTestID=""
+          />,
+        ),
+      );
+      if (remainingPct > 0 && remainingPct < 1) {
+        expect(container.textContent).toContain("<1% left");
+        expect(container.textContent).not.toMatch(/100% used|May have run out|Limit reached/);
+      } else {
+        expect(container.textContent).not.toContain("<1% left");
+        if (!remainingPct) expect(container.textContent).toContain("Limit reached");
+      }
+    }
+  }
+});
+
+function quotaReading(now: number, remainingPct: number): UsageWindow {
+  return {
+    id: "weekly",
+    label: "Weekly",
+    remainingPct,
+    resetsAt: new Date(now + 3600000).toISOString(),
+    runsOutAt: new Date(now - 1000).toISOString(),
+  };
+}

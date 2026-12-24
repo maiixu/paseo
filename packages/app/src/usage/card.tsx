@@ -302,6 +302,7 @@ function CardWindowBar({
   const toggle = useCallback(() => togglePin(pin), [pin, togglePin]);
   return (
     <UsageWindowBar
+      antigravity={entry.sourceId === "antigravity-cli" || entry.sourceId === "antigravity"}
       window={window}
       retained={retained}
       forecastAt={forecastAt}

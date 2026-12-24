@@ -9,6 +9,7 @@ import { SettingsSection } from "@/components/settings/headings/settings-section
 import type { UsageDisplay } from "./display";
 import { useUsageSetting } from "./setting";
 import { UsageControls } from "./controls";
+import { usageCards } from "./model";
 import { UsageList } from "./list";
 import type { UsageView } from "./types";
 
@@ -75,7 +76,7 @@ export function UsageBody({
   const visibleReports = useMemo(
     () =>
       view.kind === "ready"
-        ? display.arrange(view.reports).filter((entry) => display.isCardOn(entry))
+        ? usageCards(display.arrange(view.reports).filter((entry) => display.isCardOn(entry)))
         : [],
     [display, view],
   );

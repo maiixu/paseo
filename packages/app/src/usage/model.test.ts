@@ -17,6 +17,7 @@ import {
   settleReports,
   upsertReport,
   usagePinRowLabel,
+  usageCards,
   type UsageHost,
   type UsageQueryState,
 } from "./model";
@@ -744,5 +745,66 @@ it("keeps transient deferred reports calm until explicitly refreshed, then shows
   ).toMatchObject({
     notice: null,
     deferredRetryAt: null,
+  });
+});
+
+describe("Antigravity usage cards", () => {
+  const reset = "2026-12-24T23:00:23Z";
+  const native = entry({
+    sourceId: "antigravity-cli",
+    windows: [
+      { id: "3p-5h", label: "Claude and GPT · 5h", remainingPct: 0, resetsAt: reset },
+      {
+        id: "gemini-weekly",
+        label: "Gemini · Weekly",
+        remainingPct: 0.007095000182744116,
+        resetsAt: "2026-12-26T21:54:14Z",
+      },
+    ],
+  });
+  const acp = entry({
+    sourceId: "antigravity",
+    windows: [
+      {
+        id: "models:claude-opus",
+        label: "Claude · 5h (claude-opus)",
+        remainingPct: null,
+        resetsAt: "2026-12-24T23:00:23.000Z",
+      },
+      {
+        id: "models:gemini-4-neon",
+        label: "Gemini · Weekly (gemini)",
+        remainingPct: 0.007095,
+        resetsAt: "2026-12-26T21:54:14.000Z",
+      },
+    ],
+  });
+  it("shows the native card once and preserves unrelated reports", () => {
+    const other = entry({});
+    expect(resolveAgentUsageView({ canReport: true, query: ready([acp, other, native]) })).toEqual({
+      kind: "ready",
+      reports: [other, native],
+    });
+  });
+  it("keeps fallback readings when coverage or identity is uncertain", () => {
+    expect(usageCards([acp])).toEqual([acp]);
+    for (const reports of [
+      [
+        entry({
+          sourceId: "antigravity",
+          windows: [
+            { id: "models:claude-opus", label: "Claude", remainingPct: 67, resetsAt: reset },
+          ],
+        }),
+        native,
+      ],
+      [acp, { ...native, forecastStale: true as const }],
+      [acp, entry({ sourceId: "antigravity-cli" })],
+      [acp, native, { ...native, id: "other" }],
+      [acp, { ...native, report: { status: "not_fetched" as const } }],
+    ]) {
+      expect(usageCards(reports).map((r) => r.id)).toEqual(reports.map((r) => r.id));
+      expect(usageCards(reports)[0].sourceLabel).toContain("ACP");
+    }
   });
 });

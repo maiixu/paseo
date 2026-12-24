@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import {
   formatDisplayPct,
+  formatPct,
   formatProviderUsageLabel,
   formatResetLabel,
   formatResetTime,
@@ -23,10 +24,12 @@ export function UsageWindowBar({
   window,
   displayAs,
   retained = false,
+  antigravity = false,
   forecastAt,
   ...pin
 }: UsagePinProps & {
   retained?: boolean;
+  antigravity?: boolean;
   forecastAt: string | null;
   window: UsageWindow;
   displayAs: UsageDisplayAs;
@@ -35,12 +38,22 @@ export function UsageWindowBar({
   const shownPct = displayPercent(window, displayAs);
   const now = useRelativeTimeTick({ enabled: window.runsOutAt != null || window.resetsAt != null });
   const pace = usagePace(window, forecastAt, now);
-  const forecast = formatPace(pace, now, t);
+  const remaining = displayPercent(window, "remaining");
+  // The router skips tiny positive balances. A rounded 100% and a pace
+  // estimate would obscure the difference between those and a hard limit.
+  const low = antigravity && remaining != null && remaining > 0 && remaining < 1;
+  const forecast = low ? null : formatPace(pace, now, t);
   const countdown = formatResetLabel(window.resetsAt, retained, now, t);
   const exactTime = formatResetTime(window.resetsAt, now, t);
 
-  const value =
-    shownPct != null ? formatDisplayPct(shownPct, displayAs, i18n.resolvedLanguage, t) : "—";
+  let value = "—";
+  if (low) {
+    value = t("providerUsage.values.remaining", {
+      amount: "<" + formatPct(1, i18n.resolvedLanguage),
+    });
+  } else if (shownPct != null) {
+    value = formatDisplayPct(shownPct, displayAs, i18n.resolvedLanguage, t);
+  }
   const datapoints = [countdown, exactTime, forecast?.label ?? null];
   return (
     <UsagePinRow pin={pin} value={value} trailing={datapoints.filter(Boolean).join(" · ")}>
