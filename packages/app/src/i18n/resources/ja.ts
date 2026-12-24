@@ -2736,6 +2736,7 @@ export const ja: TranslationResources = {
     },
   },
   providerUsage: {
+    metered: "従量課金",
     checkUsage: "使用状況を確認",
     checkUsageHint: "すべてのデバイスで {{host}} に適用",
     off: "{{host}} の使用状況確認はオフです。",

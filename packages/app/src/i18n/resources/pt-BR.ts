@@ -2750,6 +2750,7 @@ export const ptBR: TranslationResources = {
     },
   },
   providerUsage: {
+    metered: "Pagamento por uso",
     checkUsage: "Consultar uso",
     checkUsageHint: "Aplica-se a {{host}} em todos os dispositivos",
     off: "O uso está desativado em {{host}}.",

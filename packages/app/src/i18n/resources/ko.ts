@@ -2738,6 +2738,7 @@ export const ko: TranslationResources = {
     },
   },
   providerUsage: {
+    metered: "사용량에 따라 과금",
     checkUsage: "사용량 확인",
     checkUsageHint: "모든 기기에서 {{host}}에 적용",
     off: "{{host}}의 사용량 확인이 꺼져 있습니다.",

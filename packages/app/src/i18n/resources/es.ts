@@ -2768,6 +2768,7 @@ export const es: TranslationResources = {
     },
   },
   providerUsage: {
+    metered: "Pago por uso",
     checkUsage: "Consultar uso",
     checkUsageHint: "Se aplica a {{host}} en todos los dispositivos",
     off: "El uso está desactivado en {{host}}.",

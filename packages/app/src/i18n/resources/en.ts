@@ -2739,6 +2739,7 @@ export const en = {
     },
   },
   providerUsage: {
+    metered: "Pay as you go",
     checkUsage: "Check usage",
     checkUsageHint: "Applies to {{host}} on every device",
     off: "Usage is off on {{host}}.",

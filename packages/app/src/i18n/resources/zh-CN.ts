@@ -2693,6 +2693,7 @@ export const zhCN: TranslationResources = {
     },
   },
   providerUsage: {
+    metered: "按量计费",
     checkUsage: "检查用量",
     checkUsageHint: "在所有设备上应用于 {{host}}",
     off: "{{host}} 的用量检查已关闭。",

@@ -8,7 +8,8 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { UsageCard } from "./card";
 import { useUsageDisplay } from "./display";
-import { useAgentUsage } from "./queries";
+import { BedrockBilling } from "./bedrock-billing";
+import { useAgentUsage, useHostReportsUsage } from "./queries";
 import type { UsageReportEntry } from "./types";
 
 /**
@@ -26,17 +27,31 @@ export function AgentUsage({
   /** Whether each card has a Refresh button; a surface that cannot be pressed hides it. */
   refreshable: boolean;
 }) {
-  const useLegacyCodexUsage = useSessionStore((state) => {
+  const route = useSessionStore((state) => {
     const session = state.sessions[serverId];
-    return (
-      session?.agents.get(agentId)?.provider === "codex" &&
-      session.serverInfo?.features?.providerUsageList === true &&
+    const provider = session?.agents.get(agentId)?.provider;
+    if (provider === "aws-bedrock") return "bedrock";
+    return provider === "codex" &&
+      session?.serverInfo?.features?.providerUsageList === true &&
       session.serverInfo.features.usageSources !== true
-    );
+      ? "legacyCodex"
+      : "plugin";
   });
-  if (useLegacyCodexUsage)
+  if (route === "bedrock") return <BedrockAgentUsage serverId={serverId} />;
+  if (route === "legacyCodex")
     return <RoutedCodexUsage serverId={serverId} agentId={agentId} refreshable={refreshable} />;
   return <PluginAgentUsage serverId={serverId} agentId={agentId} refreshable={refreshable} />;
+}
+
+function BedrockAgentUsage({ serverId }: { serverId: string }) {
+  const enabled = useHostReportsUsage(serverId);
+  if (!enabled) return null;
+  return (
+    <>
+      <View style={styles.divider} />
+      <BedrockBilling compact />
+    </>
+  );
 }
 
 function RoutedCodexUsage({

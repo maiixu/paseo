@@ -39,10 +39,16 @@ describe("resolveProviderIconName", () => {
     expect(resolveProviderIconName("gemini")).toEqual({ kind: "builtin", id: "gemini" });
   });
 
-  it("uses the AWS brand for Bedrock without changing other custom Claude providers", () => {
+  it("uses the AWS brand for Claude Bedrock without changing other custom Claude providers", () => {
     expect(resolveProviderIconName("claude-bedrock")).toEqual({ kind: "builtin", id: "aws" });
-    expect(resolveProviderIconName("aws-bedrock")).toEqual({ kind: "builtin", id: "aws" });
     expect(resolveProviderIconName("custom-claude-profile")).toEqual({ kind: "bot" });
+  });
+
+  it("uses the built-in OpenCode icon for AWS Bedrock unless an explicit SVG is provided", () => {
+    const svg = '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" /></svg>';
+
+    expect(resolveProviderIconName("aws-bedrock")).toEqual({ kind: "builtin", id: "opencode" });
+    expect(resolveProviderIconName("aws-bedrock", svg)).toEqual({ kind: "svg", svg });
   });
 });
 

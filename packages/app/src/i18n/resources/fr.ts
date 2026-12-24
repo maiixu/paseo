@@ -2785,6 +2785,7 @@ export const fr: TranslationResources = {
     },
   },
   providerUsage: {
+    metered: "Facturation à l’usage",
     checkUsage: "Vérifier l’utilisation",
     checkUsageHint: "S’applique à {{host}} sur tous les appareils",
     off: "L’utilisation est désactivée sur {{host}}.",

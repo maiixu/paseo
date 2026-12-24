@@ -10,6 +10,7 @@ import type { UsageDisplay } from "./display";
 import { useUsageSetting } from "./setting";
 import { UsageControls } from "./controls";
 import { usageCards } from "./model";
+import { BedrockBilling } from "./bedrock-billing";
 import { UsageList } from "./list";
 import type { UsageView } from "./types";
 
@@ -113,7 +114,7 @@ export function UsageBody({
 
   let content: React.ReactNode;
   if (view.reports.length === 0) {
-    content = <UsageMessage text={t("providerUsage.empty")} />;
+    content = setting.bedrockEnabled ? null : <UsageMessage text={t("providerUsage.empty")} />;
   } else if (visibleReports.length === 0) {
     content = (
       <View style={[settingsStyles.card, styles.emptyCard]} testID="usage-all-hidden">
@@ -135,6 +136,11 @@ export function UsageBody({
         <Alert size="sm" variant="error" title={t("providerUsage.refreshFailed")} />
       ) : null}
       {content}
+      {setting.bedrockEnabled ? (
+        <View style={settingsStyles.card}>
+          <BedrockBilling />
+        </View>
+      ) : null}
     </View>
   );
 }

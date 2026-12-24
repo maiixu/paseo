@@ -2739,6 +2739,7 @@ export const ar: TranslationResources = {
     },
   },
   providerUsage: {
+    metered: "الدفع حسب الاستخدام",
     checkUsage: "التحقق من الاستخدام",
     checkUsageHint: "ينطبق على {{host}} على جميع الأجهزة",
     off: "التحقق من الاستخدام متوقف على {{host}}.",

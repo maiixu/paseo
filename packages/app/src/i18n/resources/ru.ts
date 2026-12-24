@@ -2764,6 +2764,7 @@ export const ru: TranslationResources = {
     },
   },
   providerUsage: {
+    metered: "Оплата по мере использования",
     checkUsage: "Проверять использование",
     checkUsageHint: "Применяется к {{host}} на всех устройствах",
     off: "Проверка использования отключена на {{host}}.",
