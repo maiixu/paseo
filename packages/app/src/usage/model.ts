@@ -294,8 +294,17 @@ export function resolveUsageView(
   return { kind: "loading" };
 }
 
-// Native CLI and ACP hash different account keys. Only collapse an unambiguous
-// pair when the native buckets cover every model snapshot at the same reset.
+const AGY_ASYNC_POLL_SKEW_PCT = 5;
+
+function antigravityObservedAt(entry: UsageReportEntry): number {
+  return Date.parse(entry.successfulAt ?? entry.fetchedAt);
+}
+
+// Native CLI (`antigravity-cli`, manual refresh) and ACP (`antigravity`, auto-polled)
+// hash different account keys and refresh on independent schedules. Collapse an
+// unambiguous pair when native buckets cover every ACP snapshot at the exact same
+// reset timestamp, folding fresher ACP balances into the matching native buckets so
+// one Antigravity card stays live without splitting into a duplicate "· ACP" card.
 // Keep the raw reports for refresh, settings, pins and multi-account hosts.
 export function usageCards(reports: UsageReportEntry[]): UsageReportEntry[] {
   const native = reports.filter((entry) => entry.sourceId === "antigravity-cli");
@@ -309,27 +318,80 @@ export function usageCards(reports: UsageReportEntry[]): UsageReportEntry[] {
     primary.status === "available" &&
     !native[0].forecastStale &&
     secondary.status === "available" &&
-    secondary.windows.length > 0 &&
-    secondary.windows.every((snapshot) => {
+    secondary.windows.length > 0
+  ) {
+    const primaryAt = antigravityObservedAt(native[0]);
+    const secondaryAt = antigravityObservedAt(fallback[0]);
+    const hasBothTimes = Number.isFinite(primaryAt) && Number.isFinite(secondaryAt);
+    const nativeIsFresher = hasBothTimes && primaryAt > secondaryAt;
+    const acpIsFresher = hasBothTimes && secondaryAt > primaryAt;
+    const matched = new Map<number, UsageWindow>();
+
+    const allCovered = secondary.windows.every((snapshot) => {
       const family = /^models:(claude|gemini)-/.exec(snapshot.id)?.[1];
       const modelUsed = usedPercent(snapshot);
-      return (
-        family != null &&
-        primary.windows.some((bucket) => {
-          const bucketUsed = usedPercent(bucket);
-          // A manual CLI reading can lag the automatic model snapshot.
-          // Allow only floating-point noise between known balances.
-          return (
-            bucket.id.startsWith(family === "claude" ? "3p-" : "gemini-") &&
-            bucketUsed != null &&
-            (modelUsed == null || Math.abs(modelUsed - bucketUsed) < 0.00001) &&
-            Date.parse(bucket.resetsAt ?? "") === Date.parse(snapshot.resetsAt ?? "")
-          );
-        })
-      );
-    })
-  ) {
-    return reports.filter((entry) => entry !== fallback[0]);
+      const snapshotReset = Date.parse(snapshot.resetsAt ?? "");
+      if (family == null || !Number.isFinite(snapshotReset)) return false;
+      const bucketIdx = primary.windows.findIndex((bucket) => {
+        const bucketUsed = usedPercent(bucket);
+        const bucketReset = Date.parse(bucket.resetsAt ?? "");
+        if (
+          !bucket.id.startsWith(family === "claude" ? "3p-" : "gemini-") ||
+          bucketUsed == null ||
+          bucketReset !== snapshotReset
+        ) {
+          return false;
+        }
+        if (modelUsed == null) return true;
+        if (acpIsFresher) return true;
+        const bucketExhausted = bucketUsed >= 100;
+        const modelExhausted = modelUsed >= 100;
+        if (bucketExhausted !== modelExhausted) return false;
+        return (
+          Math.abs(modelUsed - bucketUsed) <= AGY_ASYNC_POLL_SKEW_PCT ||
+          (nativeIsFresher && bucketUsed >= modelUsed)
+        );
+      });
+      if (bucketIdx < 0) return false;
+      if (acpIsFresher && modelUsed != null) {
+        const prev = matched.get(bucketIdx);
+        const prevUsed = prev ? usedPercent(prev) : null;
+        if (prevUsed == null || modelUsed > prevUsed) {
+          matched.set(bucketIdx, snapshot);
+        }
+      }
+      return true;
+    });
+
+    if (allCovered) {
+      if (matched.size === 0) {
+        return reports.filter((entry) => entry !== fallback[0]);
+      }
+      const mergedWindows = primary.windows.map((bucket, idx) => {
+        const snapshot = matched.get(idx);
+        if (!snapshot) return bucket;
+        const modelUsed = usedPercent(snapshot);
+        if (modelUsed == null) return bucket;
+        const { tone: _staleTone, ...rest } = bucket;
+        return {
+          ...rest,
+          usedPct: modelUsed,
+          remainingPct: snapshot.remainingPct ?? Math.max(0, 100 - modelUsed),
+        };
+      });
+      const mergedNative: UsageReportEntry = {
+        ...native[0],
+        report: {
+          ...primary,
+          windows: mergedWindows,
+        },
+      };
+      return reports.flatMap((entry) => {
+        if (entry === fallback[0]) return [];
+        if (entry === native[0]) return [mergedNative];
+        return [entry];
+      });
+    }
   }
   return reports.map((entry) =>
     entry.sourceId === "antigravity"

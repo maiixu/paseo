@@ -786,6 +786,141 @@ describe("Antigravity usage cards", () => {
       reports: [other, native],
     });
   });
+  it("collapses matching reset windows across normal async polling skew", () => {
+    const nativeFresh: UsageReportEntry = {
+      ...entry({
+        sourceId: "antigravity-cli",
+        windows: [
+          {
+            id: "gemini-5h",
+            label: "Gemini · 5h",
+            remainingPct: 98.16,
+            resetsAt: "2026-12-25T04:00:29Z",
+          },
+          {
+            id: "gemini-weekly",
+            label: "Gemini · Weekly",
+            remainingPct: 98.79,
+            resetsAt: "2026-12-26T21:54:14Z",
+          },
+          {
+            id: "3p-weekly",
+            label: "Claude and GPT · Weekly",
+            remainingPct: 0.008,
+            resetsAt: "2026-12-29T04:04:26Z",
+          },
+        ],
+      }),
+      fetchedAt: "2026-12-24T23:35:06.000Z",
+    };
+    const acpEarlier: UsageReportEntry = {
+      ...entry({
+        sourceId: "antigravity",
+        windows: [
+          {
+            id: "models:claude-opus-5-5-high",
+            label: "Claude · Weekly",
+            remainingPct: 0.008,
+            resetsAt: "2026-12-29T04:04:26.000Z",
+          },
+          {
+            id: "models:gemini-4-neon-high",
+            label: "Gemini · 5h",
+            remainingPct: 98.89,
+            resetsAt: "2026-12-25T04:00:29.000Z",
+          },
+        ],
+      }),
+      fetchedAt: "2026-12-24T23:32:19.000Z",
+    };
+    expect(usageCards([nativeFresh, acpEarlier])).toEqual([nativeFresh]);
+
+    // Even when a larger turn lands in the newer native snapshot, keep only native
+    const nativeAfterBigTurn: UsageReportEntry = {
+      ...nativeFresh,
+      report: {
+        status: "available",
+        windows: [
+          {
+            id: "gemini-5h",
+            label: "Gemini · 5h",
+            remainingPct: 85,
+            resetsAt: "2026-12-25T04:00:29Z",
+          },
+          {
+            id: "3p-weekly",
+            label: "Claude and GPT · Weekly",
+            remainingPct: 0.008,
+            resetsAt: "2026-12-29T04:04:26Z",
+          },
+        ],
+      },
+    };
+    expect(usageCards([nativeAfterBigTurn, acpEarlier])).toEqual([nativeAfterBigTurn]);
+
+    // When manual native is older than an auto-polled ACP snapshot in the same
+    // reset window, fold the fresher ACP balance into the single native card.
+    const olderNative: UsageReportEntry = {
+      ...nativeFresh,
+      fetchedAt: "2026-12-24T23:20:00.000Z",
+    };
+    const newerAcp: UsageReportEntry = {
+      ...acpEarlier,
+      fetchedAt: "2026-12-24T23:35:00.000Z",
+      report: {
+        status: "available",
+        windows: [
+          {
+            id: "models:claude-opus-5-5-high",
+            label: "Claude · Weekly",
+            remainingPct: 0.008,
+            resetsAt: "2026-12-29T04:04:26.000Z",
+          },
+          {
+            id: "models:gemini-4-neon-high",
+            label: "Gemini · 5h",
+            remainingPct: 80,
+            resetsAt: "2026-12-25T04:00:29.000Z",
+          },
+        ],
+      },
+    };
+    const merged = usageCards([olderNative, newerAcp]);
+    expect(merged.map((r) => r.sourceId)).toEqual(["antigravity-cli"]);
+    expect(merged[0].report.status).toBe("available");
+    if (merged[0].report.status === "available") {
+      expect(merged[0].report.windows.find((w) => w.id === "gemini-5h")?.remainingPct).toBe(80);
+      expect(merged[0].report.windows.find((w) => w.id === "gemini-weekly")?.remainingPct).toBe(
+        98.79,
+      );
+    }
+
+    // If ACP already crossed a reset boundary that manual native hasn't refreshed past, keep both
+    const postResetAcp: UsageReportEntry = {
+      ...newerAcp,
+      report: {
+        status: "available",
+        windows: [
+          {
+            id: "models:claude-opus-5-5-high",
+            label: "Claude · Weekly",
+            remainingPct: 0.008,
+            resetsAt: "2026-12-29T04:04:26.000Z",
+          },
+          {
+            id: "models:gemini-4-neon-high",
+            label: "Gemini · 5h",
+            remainingPct: 99,
+            resetsAt: "2026-12-25T09:00:29.000Z",
+          },
+        ],
+      },
+    };
+    expect(usageCards([olderNative, postResetAcp]).map((r) => r.sourceId)).toEqual([
+      "antigravity-cli",
+      "antigravity",
+    ]);
+  });
   it("keeps fallback readings when coverage or identity is uncertain", () => {
     expect(usageCards([acp])).toEqual([acp]);
     for (const reports of [
