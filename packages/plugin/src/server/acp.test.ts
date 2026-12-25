@@ -7630,6 +7630,15 @@ describe("deferTurnOnRunningTools", () => {
             status: "completed",
           },
         });
+        // Trailing rawOutput update after completed must still preserve lastAssistantMessage.
+        instance.notify("session/update", {
+          sessionId: "connector-session",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "idle-cmd",
+            rawOutput: { output: "idle done", exit_code: 0 },
+          },
+        });
         instance.respond(request, { stopReason: "end_turn" });
         return true;
       },
@@ -7739,6 +7748,15 @@ describe("deferTurnOnRunningTools", () => {
               sessionUpdate: "tool_call_update",
               toolCallId: "idle-cmd",
               status: "completed",
+            },
+          });
+          // Trailing rawOutput update after completed must still not set hasPostPromptActivity.
+          instance.notify("session/update", {
+            sessionId: "connector-session",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "idle-cmd",
+              rawOutput: { output: "idle done", exit_code: 0 },
             },
           });
         }, 20);
