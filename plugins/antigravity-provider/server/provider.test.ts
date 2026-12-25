@@ -1125,6 +1125,145 @@ it.each([
   },
 );
 
+it("does not let an idle 301s timer wakeup run_command block or be terminalized by an unrelated foreground turn", async () => {
+  const { directory, launch } = await launchAgent(`
+    const { existsSync } = require("node:fs");
+    const path = require("node:path");
+    const { createInterface } = require("node:readline");
+    const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+    const dir = path.dirname(process.env.CAPTURE);
+    const wakeupMarker = path.join(dir, "trigger-wakeup");
+    const finishIdleMarker = path.join(dir, "finish-idle");
+    let turn = 0;
+    let wakeupWatcher = null;
+    let finishWatcher = null;
+    const update = (update) => send({ method: "session/update", params: { sessionId: "agy-session", update } });
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const { id, method } = JSON.parse(line);
+      switch (method) {
+        case "initialize":
+          send({ id, result: { protocolVersion: 1 } });
+          break;
+        case "session/new":
+          send({ id, result: { sessionId: "agy-session", modes: {
+            currentModeId: "default", availableModes: [{ id: "default", name: "Default" }],
+          } } });
+          update({ sessionUpdate: "available_commands_update", availableCommands: [] });
+          break;
+        case "session/prompt": {
+          turn += 1;
+          if (turn === 1) {
+            const args = { DurationSeconds: 301, Prompt: "wakeup check" };
+            update({
+              sessionUpdate: "tool_call", toolCallId: "timer-301", name: "schedule",
+              args, status: "in_progress", kind: "other", title: "Run schedule", rawInput: args,
+            });
+            send({ id, result: { stopReason: "end_turn" } });
+            wakeupWatcher = setInterval(() => {
+              if (!existsSync(wakeupMarker)) return;
+              clearInterval(wakeupWatcher);
+              wakeupWatcher = null;
+              update({
+                sessionUpdate: "tool_call", toolCallId: "idle-run", name: "run_command",
+                status: "in_progress", kind: "execute", title: "Wakeup job",
+                rawInput: { CommandLine: "sleep 60" },
+              });
+              finishWatcher = setInterval(() => {
+                if (!existsSync(finishIdleMarker)) return;
+                clearInterval(finishWatcher);
+                finishWatcher = null;
+                update({ sessionUpdate: "tool_call_update", toolCallId: "idle-run", status: "completed" });
+              }, 10);
+            }, 10);
+          } else {
+            update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Unrelated reply." } });
+            send({ id, result: { stopReason: "end_turn" } });
+          }
+          break;
+        }
+        case "session/close":
+          if (wakeupWatcher) clearInterval(wakeupWatcher);
+          if (finishWatcher) clearInterval(finishWatcher);
+          send({ id, result: {} });
+          break;
+      }
+    });
+  `);
+  const connection = await createAntigravityProvider().connect({
+    launch,
+    versions: [1],
+    capabilities: ["prompt.message"],
+  });
+  const events: ProviderEvent[] = [];
+  connection.onEvent((event) => events.push(event));
+  try {
+    await connection.send({
+      type: "session.open",
+      requestId: "open",
+      sessionId: "test",
+      history: "skip",
+      config: { cwd: directory, env: {}, mcpServers: {}, settings: {}, persist: false },
+    });
+    await expect
+      .poll(() => events)
+      .toContainEqual(expect.objectContaining({ type: "session.ready", sessionId: "test" }));
+
+    // Turn 1 registers a 301s one-shot timer and completes immediately.
+    await connection.send({
+      type: "session.prompt",
+      sessionId: "test",
+      prompt: {
+        clientMessageId: "timer-301-turn",
+        delivery: "auto",
+        input: { type: "message", content: [{ type: "text", text: "Schedule 301s timer" }] },
+      },
+    });
+    await expect
+      .poll(() => events.find(turnEvent("test", "completed", "acp:timer-301-turn")), {
+        timeout: 3_000,
+      })
+      .toBeDefined();
+
+    // While idle, the timer wakes up and opens an in-progress run_command.
+    await writeFile(path.join(directory, "trigger-wakeup"), "1");
+    await expect
+      .poll(() => events.find(toolCallWithStatus("test", "idle-run", "running")), {
+        timeout: 3_000,
+      })
+      .toBeDefined();
+
+    // Turn 2 is an unrelated foreground prompt; it must complete immediately without waiting
+    // on idle-run and without falsely marking idle-run as completed.
+    await connection.send({
+      type: "session.prompt",
+      sessionId: "test",
+      prompt: {
+        clientMessageId: "unrelated-fg-turn",
+        delivery: "auto",
+        input: { type: "message", content: [{ type: "text", text: "Unrelated question" }] },
+      },
+    });
+    await expect
+      .poll(() => events.find(turnEvent("test", "completed", "acp:unrelated-fg-turn")), {
+        timeout: 3_000,
+      })
+      .toBeDefined();
+    expect(lastTimelineToolCall(events, "test", "idle-run")).toMatchObject({
+      item: { status: "running" },
+    });
+
+    // When idle-run later finishes, its timeline item updates to completed cleanly.
+    await writeFile(path.join(directory, "finish-idle"), "1");
+    await expect
+      .poll(() => events.find(toolCallWithStatus("test", "idle-run", "completed")), {
+        timeout: 3_000,
+      })
+      .toBeDefined();
+  } finally {
+    await connection.close();
+  }
+});
+
 it("keeps the turn open when a long unconditional schedule timer runs alongside a non-daemon run_command", async () => {
   const { directory, launch } = await launchAgent(`
     const { existsSync, writeFileSync } = require("node:fs");

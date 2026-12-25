@@ -674,6 +674,8 @@ class AcpRuntime {
   private readonly toolCalls = new Map<string, AcpToolCallState>();
   private mcpServerNames: readonly string[] = [];
   private readonly liveOpenToolIds = new Set<string>();
+  /** IDs of live open tools first opened while no foreground prompt was active (e.g. idle timer/cron wakeups). */
+  private readonly idleWakeupOpenToolIds = new Set<string>();
   /** IDs of calls that were open when `toolCallTimeline` replaced them; also suppressed on cancel. */
   private readonly replacedOpenToolIds = new Set<string>();
   private readonly canceledToolCallIds = new Set<string>();
@@ -2205,6 +2207,21 @@ class AcpRuntime {
     }
   }
 
+  private shouldPreserveToolOnTurnEnd(
+    id: string,
+    snapshot: AcpToolCallSnapshot,
+    state: "completed" | "failed" | "canceled",
+    preserveQualifyingOpenTools: boolean,
+  ): boolean {
+    if (this.idleWakeupOpenToolIds.has(id)) {
+      if (state === "completed") return true;
+      return (
+        state === "failed" && !this.closing && !this.processFailed && !this.retirementFinalized
+      );
+    }
+    return preserveQualifyingOpenTools && this.isLiveQualifyingOpenTool(id, snapshot);
+  }
+
   private terminalizeTransientItems(
     state: "completed" | "failed" | "canceled",
     options?: { preserveQualifyingOpenTools?: boolean; suppressTrailingToolEcho?: boolean },
@@ -2215,7 +2232,8 @@ class AcpRuntime {
       const snapshot = tool.presentation;
       if (!tool.included || !tool.publishedToolRow) continue;
       if (snapshot.status !== "pending" && snapshot.status !== "in_progress") continue;
-      if (preserve && this.liveOpenToolIds.has(id) && this.toolKeepsTurnOpen(snapshot)) continue;
+      if (this.shouldPreserveToolOnTurnEnd(id, snapshot, state, preserve)) continue;
+      this.idleWakeupOpenToolIds.delete(id);
       if (this.liveOpenToolIds.delete(id)) closedLiveTools = true;
       const completed: AcpToolCallSnapshot = {
         ...snapshot,
@@ -2300,9 +2318,7 @@ class AcpRuntime {
     const tool = this.toolCalls.get(update.toolCallId);
     const current = tool?.presentation;
     const wasOpenQualifying =
-      current !== undefined &&
-      this.liveOpenToolIds.has(current.id) &&
-      this.toolKeepsTurnOpen(current);
+      current !== undefined && this.isLiveQualifyingOpenTool(current.id, current);
     const { source, presentation: snapshot, context } = this.presentToolCall(update);
     const included = tool?.included ?? this.includesToolCall(snapshot);
     if (!included) {
@@ -2355,8 +2371,15 @@ class AcpRuntime {
     this.replacedOpenToolIds.delete(snapshot.id);
     const isOpen = snapshot.status === "pending" || snapshot.status === "in_progress";
     if (this.replayWindow === null) {
-      if (isOpen) this.liveOpenToolIds.add(snapshot.id);
-      else this.liveOpenToolIds.delete(snapshot.id);
+      if (isOpen) {
+        if (!this.liveOpenToolIds.has(snapshot.id) && this.activePrompt === null) {
+          this.idleWakeupOpenToolIds.add(snapshot.id);
+        }
+        this.liveOpenToolIds.add(snapshot.id);
+      } else {
+        this.liveOpenToolIds.delete(snapshot.id);
+        this.idleWakeupOpenToolIds.delete(snapshot.id);
+      }
     }
     this.emit({
       type: "timeline.item",
@@ -2379,8 +2402,7 @@ class AcpRuntime {
     if (active && this.isPostWirePrompt(active, wireSeq)) {
       active.hasPostPromptActivity = true;
     }
-    const isOpenQualifying =
-      this.liveOpenToolIds.has(snapshot.id) && this.toolKeepsTurnOpen(snapshot);
+    const isOpenQualifying = this.isLiveQualifyingOpenTool(snapshot.id, snapshot);
     this.noteDeferredToolTransition(wasOpenQualifying, isOpenQualifying, isOpen, snapshot, wireSeq);
     if (this.replayWindow === null) this.deferredToolObserver?.notify();
   }
@@ -2402,6 +2424,7 @@ class AcpRuntime {
     });
     const isOpen = snapshot.status === "pending" || snapshot.status === "in_progress";
     this.liveOpenToolIds.delete(snapshot.id);
+    this.idleWakeupOpenToolIds.delete(snapshot.id);
     if (this.replayWindow === null) {
       if (isOpen) this.replacedOpenToolIds.add(snapshot.id);
       else this.replacedOpenToolIds.delete(snapshot.id);
@@ -2807,6 +2830,14 @@ class AcpRuntime {
     );
   }
 
+  private isLiveQualifyingOpenTool(id: string, snapshot: AcpToolCallSnapshot): boolean {
+    return (
+      this.liveOpenToolIds.has(id) &&
+      !this.idleWakeupOpenToolIds.has(id) &&
+      this.toolKeepsTurnOpen(snapshot)
+    );
+  }
+
   private toolKeepsTurnOpen(snapshot: AcpToolCallSnapshot): boolean {
     const defer = this.options.options.acpOptions?.deferTurnOnRunningTools;
     if (!defer) return false;
@@ -2865,8 +2896,9 @@ class AcpRuntime {
     if (!tool) return;
     const current = tool.presentation;
     if (current.status !== "pending" && current.status !== "in_progress") return;
-    const wasOpenQualifying = this.toolKeepsTurnOpen(current);
+    const wasOpenQualifying = this.isLiveQualifyingOpenTool(toolCallId, current);
     this.liveOpenToolIds.delete(toolCallId);
+    this.idleWakeupOpenToolIds.delete(toolCallId);
     if (state === "canceled") this.canceledToolCallIds.add(toolCallId);
     const nextStatus: AcpToolCallSnapshot["status"] =
       state === "completed" ? "completed" : "failed";
@@ -2897,7 +2929,7 @@ class AcpRuntime {
   private hasQualifyingOpenTools(): boolean {
     for (const id of this.liveOpenToolIds) {
       const snapshot = this.toolCalls.get(id)?.presentation;
-      if (snapshot && this.toolKeepsTurnOpen(snapshot)) return true;
+      if (snapshot && this.isLiveQualifyingOpenTool(id, snapshot)) return true;
     }
     return false;
   }

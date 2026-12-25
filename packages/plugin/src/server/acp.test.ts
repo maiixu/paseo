@@ -7251,6 +7251,368 @@ describe("deferTurnOnRunningTools", () => {
     }
   });
 
+  it("does not let tools opened while idle block or be terminalized by an unrelated foreground turn", async () => {
+    let promptCount = 0;
+    let sessionInstance: ConnectorInstance | null = null;
+    const { connector } = connectorHarness({
+      handleRequest(instance, request) {
+        if (request.method !== "session/prompt") return false;
+        sessionInstance = instance;
+        promptCount += 1;
+        if (promptCount === 1) {
+          instance.notify("session/update", {
+            sessionId: "connector-session",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "long-timer",
+              name: "schedule",
+              title: "Run schedule",
+              status: "in_progress",
+              rawInput: { DurationSeconds: 301, Prompt: "later" },
+            },
+          });
+          instance.respond(request, { stopReason: "end_turn" });
+          return true;
+        }
+        if (promptCount === 2) {
+          instance.notify("session/update", {
+            sessionId: "connector-session",
+            update: textChunk("Unrelated foreground reply."),
+          });
+          instance.respond(request, { stopReason: "end_turn" });
+          return true;
+        }
+        instance.notify("session/update", {
+          sessionId: "connector-session",
+          update: textChunk("Second unrelated reply."),
+        });
+        instance.respond(request, { stopReason: "end_turn" });
+        // Closing an idle-wakeup tool right after end_turn must not mark crossedEndTurn.
+        instance.notify("session/update", {
+          sessionId: "connector-session",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "idle-cmd-2",
+            status: "completed",
+          },
+        });
+        return true;
+      },
+    });
+    const registration = runAcpProvider({
+      id: "deferred-idle-wakeup-isolation",
+      label: "Deferred Idle Wakeup Isolation",
+      connector,
+      acpOptions: {
+        deferTurnOnRunningTools: {
+          settleDelayMs: 30,
+          quietLimitMs: 1_500,
+          keepsTurnOpen(toolCall) {
+            const input = toolCall.input;
+            if (typeof input !== "object" || input === null || Array.isArray(input)) return true;
+            return !(
+              toolCall.name === "schedule" &&
+              typeof input.DurationSeconds === "number" &&
+              input.DurationSeconds > 300
+            );
+          },
+        },
+      },
+    });
+    const connection = await registration.connect({
+      versions: [1],
+      capabilities: ["prompt.message"],
+    });
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    try {
+      await connection.send(openInput());
+      await waitForEvent(events, (event) => event.type === "session.ready");
+
+      // Turn 1 sets a >300s timer and completes immediately.
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "session-1",
+        prompt: {
+          clientMessageId: "timer-turn",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "set timer" }] },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:timer-turn" &&
+          event.state === "completed",
+        400,
+      );
+
+      // While idle (activePrompt === null), the timer wakes up and opens a run_command.
+      sessionInstance!.notify("session/update", {
+        sessionId: "connector-session",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "idle-cmd",
+          name: "run_command",
+          title: "Idle wakeup job",
+          status: "in_progress",
+          rawInput: { CommandLine: "sleep 60" },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.id === "idle-cmd" &&
+          event.item.status === "running",
+      );
+
+      // Turn 2 is an unrelated foreground prompt; it must complete immediately without
+      // waiting on idle-cmd and without falsely terminalizing idle-cmd.
+      const turn2Start = Date.now();
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "session-1",
+        prompt: {
+          clientMessageId: "unrelated-turn",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "quick question" }] },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:unrelated-turn" &&
+          event.state === "completed",
+        400,
+      );
+      expect(Date.now() - turn2Start).toBeLessThan(400);
+      expect(
+        events.some(
+          (event) =>
+            event.type === "timeline.item" &&
+            event.item.type === "tool_call" &&
+            event.item.id === "idle-cmd" &&
+            event.item.status !== "running",
+        ),
+      ).toBe(false);
+
+      // When the idle wakeup command finishes later, its timeline item updates cleanly.
+      sessionInstance!.notify("session/update", {
+        sessionId: "connector-session",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "idle-cmd",
+          status: "completed",
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.id === "idle-cmd" &&
+          event.item.status === "completed",
+      );
+
+      // An idle-opened tool that finishes right after an unrelated turn's end_turn
+      // must not mark crossedEndTurn and defer that unrelated turn.
+      sessionInstance!.notify("session/update", {
+        sessionId: "connector-session",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "idle-cmd-2",
+          name: "run_command",
+          title: "Idle wakeup job 2",
+          status: "in_progress",
+          rawInput: { CommandLine: "sleep 60" },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.id === "idle-cmd-2" &&
+          event.item.status === "running",
+      );
+      const turn3Start = Date.now();
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "session-1",
+        prompt: {
+          clientMessageId: "unrelated-turn-2",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "second quick question" }] },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:unrelated-turn-2" &&
+          event.state === "completed",
+        400,
+      );
+      expect(Date.now() - turn3Start).toBeLessThan(400);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("keeps carried-over foreground tools qualifying across a follow-up turn", async () => {
+    let promptCount = 0;
+    let sessionInstance: ConnectorInstance | null = null;
+    const { connector } = connectorHarness({
+      handleRequest(instance, request) {
+        if (request.method !== "session/prompt") return false;
+        sessionInstance = instance;
+        promptCount += 1;
+        if (promptCount === 1) {
+          instance.notify("session/update", {
+            sessionId: "connector-session",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "carried-bg-1",
+              name: "run_command",
+              title: "Foreground background job",
+              status: "in_progress",
+              rawInput: { CommandLine: "sleep 10" },
+            },
+          });
+          instance.respond(request, { stopReason: "end_turn" });
+          return true;
+        }
+        instance.notify("session/update", {
+          sessionId: "connector-session",
+          update: textChunk("Follow-up received."),
+        });
+        instance.respond(request, { stopReason: "end_turn" });
+        return true;
+      },
+    });
+    const registration = runAcpProvider({
+      id: "deferred-carried-foreground-tool",
+      label: "Deferred Carried Foreground Tool",
+      connector,
+      acpOptions: {
+        deferTurnOnRunningTools: {
+          settleDelayMs: 30,
+          quietLimitMs: 1_500,
+        },
+      },
+    });
+    const connection = await registration.connect({
+      versions: [1],
+      capabilities: ["prompt.message"],
+    });
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    try {
+      await connection.send(openInput());
+      await waitForEvent(events, (event) => event.type === "session.ready");
+
+      // Turn 1 starts a qualifying foreground tool and stays deferred.
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "session-1",
+        prompt: {
+          clientMessageId: "turn-1",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "run background job" }] },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.id === "carried-bg-1" &&
+          event.item.status === "running",
+      );
+
+      // Sending a follow-up auto prompt finishes Turn 1 with preserveQualifyingOpenTools
+      // and carries carried-bg-1 into Turn 2.
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "session-1",
+        prompt: {
+          clientMessageId: "turn-2",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "check status" }] },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:turn-1" &&
+          event.state === "completed",
+      );
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "assistant_message" &&
+          event.item.text === "Follow-up received.",
+      );
+      expect(
+        events.some(
+          (event) =>
+            event.type === "session.turn" &&
+            event.turnId === "acp:turn-2" &&
+            event.state === "completed",
+        ),
+      ).toBe(false);
+
+      // Completing the carried-over tool settles Turn 2 after the final reply.
+      sessionInstance!.notify("session/update", {
+        sessionId: "connector-session",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "carried-bg-1",
+          status: "completed",
+        },
+      });
+      sessionInstance!.notify("session/update", {
+        sessionId: "connector-session",
+        update: textChunk("Carried job finished."),
+      });
+      sessionInstance!.notify("session/update", {
+        sessionId: "connector-session",
+        update: { sessionUpdate: "usage_update", used: 200, size: 1000 },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:turn-2" &&
+          event.state === "completed",
+        1_000,
+      );
+      const replyIndex = events.findIndex(
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "assistant_message" &&
+          event.item.text === "Carried job finished.",
+      );
+      const completedIndex = events.findIndex(
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:turn-2" &&
+          event.state === "completed",
+      );
+      expect(replyIndex).toBeGreaterThan(-1);
+      expect(completedIndex).toBeGreaterThan(-1);
+      expect(replyIndex).toBeLessThan(completedIndex);
+    } finally {
+      await connection.close();
+    }
+  });
+
   it("settles on the reply timer when background completion and reply arrive immediately after steer end_turn", async () => {
     let promptCount = 0;
     const { connector } = connectorHarness({
