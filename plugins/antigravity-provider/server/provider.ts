@@ -32,6 +32,11 @@ const trailingExecutorError =
 const standaloneExecutorError =
   /^(?:⚠\ufe0f?\s*)?((?:agent executor error|failed to construct executor): [^\r\n]+)\n?$/;
 
+// One-shot `schedule` timers longer than 5 minutes without a non-"never" TimerCondition
+// are treated as parked reminders rather than in-turn waits so they do not strand the
+// foreground turn in `running` after `end_turn`.
+const LONG_ONE_SHOT_SCHEDULE_SECONDS = 300;
+
 // agy 1.5.13 advertises these built-in commands and its invocable skills in one ACP list.
 const builtInCommands = new Set([
   "goal",
@@ -266,16 +271,23 @@ export function createAntigravityProvider(
           if (typeof input !== "object" || input === null || Array.isArray(input)) return true;
           if (input.IsDaemon === true) return false;
 
-          // agy leaves both recurring cron schedules and one-shot DurationSeconds timers
-          // in progress after registering them and returning end_turn.
+          // agy leaves scheduled tasks in progress after registering them and returning end_turn.
+          // Recurring cron schedules and long unconditional one-shot timers (> 5m) do not keep
+          // the turn open; short timers (<= 5m) and conditional watchdogs (TimerCondition other
+          // than "never") stay open so their in-turn wakeup retains turn ownership.
           if (toolCall.name === "schedule") {
             const hasCron =
               typeof input.CronExpression === "string" && input.CronExpression.trim().length > 0;
-            const hasDuration =
+            if (hasCron) return false;
+
+            const timerCondition =
+              typeof input.TimerCondition === "string" ? input.TimerCondition.trim() : "";
+            const isConditional = timerCondition.length > 0 && timerCondition !== "never";
+            const hasLongDuration =
               typeof input.DurationSeconds === "number" &&
               Number.isFinite(input.DurationSeconds) &&
-              input.DurationSeconds > 0;
-            if (hasCron || hasDuration) return false;
+              input.DurationSeconds > LONG_ONE_SHOT_SCHEDULE_SECONDS;
+            if (!isConditional && hasLongDuration) return false;
           }
           return true;
         },
