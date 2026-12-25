@@ -266,12 +266,18 @@ export function createAntigravityProvider(
           if (typeof input !== "object" || input === null || Array.isArray(input)) return true;
           if (input.IsDaemon === true) return false;
 
-          // agy leaves recurring schedules in progress after registering them.
-          const recurringSchedule =
-            toolCall.name === "schedule" &&
-            typeof input.CronExpression === "string" &&
-            input.CronExpression.trim().length > 0;
-          return !recurringSchedule;
+          // agy leaves both recurring cron schedules and one-shot DurationSeconds timers
+          // in progress after registering them and returning end_turn.
+          if (toolCall.name === "schedule") {
+            const hasCron =
+              typeof input.CronExpression === "string" && input.CronExpression.trim().length > 0;
+            const hasDuration =
+              typeof input.DurationSeconds === "number" &&
+              Number.isFinite(input.DurationSeconds) &&
+              input.DurationSeconds > 0;
+            if (hasCron || hasDuration) return false;
+          }
+          return true;
         },
         observeOpenTools(context) {
           // agy 1.5.0 emits no tool_call_update when manage_task kills a backgrounded command.
