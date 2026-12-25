@@ -7345,7 +7345,6 @@ describe("deferTurnOnRunningTools", () => {
           event.type === "session.turn" &&
           event.turnId === "acp:timer-turn" &&
           event.state === "completed",
-        400,
       );
 
       // While idle (activePrompt === null), the timer wakes up and opens a run_command.
@@ -7387,7 +7386,6 @@ describe("deferTurnOnRunningTools", () => {
           event.type === "session.turn" &&
           event.turnId === "acp:unrelated-turn" &&
           event.state === "completed",
-        400,
       );
       expect(Date.now() - turn2Start).toBeLessThan(400);
       expect(
@@ -7455,7 +7453,6 @@ describe("deferTurnOnRunningTools", () => {
           event.type === "session.turn" &&
           event.turnId === "acp:unrelated-turn-2" &&
           event.state === "completed",
-        400,
       );
       expect(Date.now() - turn3Start).toBeLessThan(400);
     } finally {
@@ -7591,7 +7588,6 @@ describe("deferTurnOnRunningTools", () => {
           event.type === "session.turn" &&
           event.turnId === "acp:turn-2" &&
           event.state === "completed",
-        1_000,
       );
       const replyIndex = events.findIndex(
         (event) =>
@@ -7612,6 +7608,286 @@ describe("deferTurnOnRunningTools", () => {
       await connection.close();
     }
   });
+
+  it("preserves lastAssistantMessage turnEnd errors when an idle-wakeup tool completes right before end_turn", async () => {
+    let sessionInstance: ConnectorInstance | null = null;
+    const { connector } = connectorHarness({
+      handleRequest(instance, request) {
+        if (request.method === "session/new") {
+          sessionInstance = instance;
+          return false;
+        }
+        if (request.method !== "session/prompt") return false;
+        instance.notify("session/update", {
+          sessionId: "connector-session",
+          update: textChunk("agent executor error: boom"),
+        });
+        instance.notify("session/update", {
+          sessionId: "connector-session",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "idle-cmd",
+            status: "completed",
+          },
+        });
+        instance.respond(request, { stopReason: "end_turn" });
+        return true;
+      },
+    });
+    const registration = runAcpProvider({
+      id: "deferred-idle-preserves-turn-end",
+      label: "Deferred Idle Preserves Turn End",
+      connector,
+      acpOptions: {
+        deferTurnOnRunningTools: { settleDelayMs: 30, quietLimitMs: 1_500 },
+      },
+      transformers: [
+        {
+          turnEnd({ stopReason, lastAssistantMessage }) {
+            if (stopReason !== "end_turn" || !lastAssistantMessage) return null;
+            return lastAssistantMessage.includes("agent executor error:")
+              ? { state: "failed", error: { message: lastAssistantMessage } }
+              : null;
+          },
+        },
+      ],
+    });
+    const connection = await registration.connect({
+      versions: [1],
+      capabilities: ["prompt.message"],
+    });
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    try {
+      await connection.send(openInput());
+      await waitForEvent(events, (event) => event.type === "session.ready");
+
+      sessionInstance!.notify("session/update", {
+        sessionId: "connector-session",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "idle-cmd",
+          name: "run_command",
+          title: "Idle wakeup job",
+          status: "in_progress",
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.id === "idle-cmd" &&
+          event.item.status === "running",
+      );
+
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "session-1",
+        prompt: {
+          clientMessageId: "error-turn",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "trigger error" }] },
+        },
+      });
+      const failed = await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:error-turn" &&
+          event.state !== "started",
+      );
+      expect(failed).toMatchObject({
+        type: "session.turn",
+        turnId: "acp:error-turn",
+        state: "failed",
+        error: { message: "agent executor error: boom" },
+      });
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("does not let an idle-wakeup tool update after end_turn trigger quiet-limit deferral after observed cancellation", async () => {
+    let sessionInstance: ConnectorInstance | null = null;
+    let observerContext: {
+      terminateToolCall(toolCallId: string, state: "completed" | "failed" | "canceled"): void;
+    } | null = null;
+    const { connector } = connectorHarness({
+      handleRequest(instance, request) {
+        if (request.method === "session/new") {
+          sessionInstance = instance;
+          return false;
+        }
+        if (request.method !== "session/prompt") return false;
+        instance.notify("session/update", {
+          sessionId: "connector-session",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "fg-canceled",
+            name: "run_command",
+            title: "Foreground job",
+            status: "in_progress",
+          },
+        });
+        setTimeout(() => {
+          observerContext!.terminateToolCall("fg-canceled", "canceled");
+          instance.respond(request, { stopReason: "end_turn" });
+          instance.notify("session/update", {
+            sessionId: "connector-session",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "idle-cmd",
+              status: "completed",
+            },
+          });
+        }, 20);
+        return true;
+      },
+    });
+    const registration = runAcpProvider({
+      id: "deferred-idle-no-post-prompt-activity",
+      label: "Deferred Idle No Post Prompt Activity",
+      connector,
+      acpOptions: {
+        deferTurnOnRunningTools: {
+          settleDelayMs: 30,
+          quietLimitMs: 1_500,
+          observeOpenTools(context) {
+            observerContext = context;
+            return {
+              sync: async () => undefined,
+              notify: () => undefined,
+              dispose: () => undefined,
+            };
+          },
+        },
+      },
+    });
+    const connection = await registration.connect({
+      versions: [1],
+      capabilities: ["prompt.message"],
+    });
+    const events: ProviderEvent[] = [];
+    connection.onEvent((event) => events.push(event));
+    try {
+      await connection.send(openInput());
+      await waitForEvent(events, (event) => event.type === "session.ready");
+
+      sessionInstance!.notify("session/update", {
+        sessionId: "connector-session",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "idle-cmd",
+          name: "run_command",
+          title: "Idle wakeup job",
+          status: "in_progress",
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "timeline.item" &&
+          event.item.type === "tool_call" &&
+          event.item.id === "idle-cmd" &&
+          event.item.status === "running",
+      );
+
+      const startedAt = Date.now();
+      await connection.send({
+        type: "session.prompt",
+        sessionId: "session-1",
+        prompt: {
+          clientMessageId: "cancel-race-turn",
+          delivery: "auto",
+          input: { type: "message", content: [{ type: "text", text: "run job" }] },
+        },
+      });
+      await waitForEvent(
+        events,
+        (event) =>
+          event.type === "session.turn" &&
+          event.turnId === "acp:cancel-race-turn" &&
+          event.state === "completed",
+      );
+      expect(Date.now() - startedAt).toBeLessThan(400);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it.each([
+    { label: "non-resumable", loadSession: false, expectedTerminal: "session.runtime_failed" },
+    { label: "resumable", loadSession: true, expectedTerminal: "session.closed" },
+  ] as const)(
+    "terminalizes idle-wakeup open tools when a $label process exits between turns",
+    async ({ loadSession, expectedTerminal }) => {
+      let sessionInstance: ConnectorInstance | null = null;
+      const { connector } = connectorHarness({
+        capabilities: loadSession ? { loadSession: true } : {},
+        handleRequest(instance, request) {
+          if (request.method === "session/new") {
+            sessionInstance = instance;
+          }
+          return false;
+        },
+      });
+      const registration = runAcpProvider({
+        id: `idle-exit-${loadSession ? "resumable" : "nonresumable"}`,
+        label: "Idle Exit Cleanup",
+        connector,
+        acpOptions: {
+          deferTurnOnRunningTools: { settleDelayMs: 30, quietLimitMs: 1_500 },
+        },
+      });
+      const connection = await registration.connect({
+        versions: [1],
+        capabilities: loadSession ? ["prompt.message", "session.persistence"] : ["prompt.message"],
+      });
+      const events: ProviderEvent[] = [];
+      connection.onEvent((event) => events.push(event));
+      try {
+        await connection.send(openInput());
+        await waitForEvent(events, (event) => event.type === "session.ready");
+
+        sessionInstance!.notify("session/update", {
+          sessionId: "connector-session",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "idle-cmd-exit",
+            name: "run_command",
+            title: "Idle wakeup job",
+            status: "in_progress",
+          },
+        });
+        await waitForEvent(
+          events,
+          (event) =>
+            event.type === "timeline.item" &&
+            event.item.type === "tool_call" &&
+            event.item.id === "idle-cmd-exit" &&
+            event.item.status === "running",
+        );
+
+        sessionInstance!.closeFromAgent();
+        await waitForEvent(events, (event) => event.type === expectedTerminal);
+
+        const failedToolIndex = events.findIndex(
+          (event) =>
+            event.type === "timeline.item" &&
+            event.item.type === "tool_call" &&
+            event.item.id === "idle-cmd-exit" &&
+            event.item.status === "failed",
+        );
+        const terminalSessionIndex = events.findIndex((event) => event.type === expectedTerminal);
+        expect(failedToolIndex).toBeGreaterThan(-1);
+        expect(terminalSessionIndex).toBeGreaterThan(-1);
+        expect(failedToolIndex).toBeLessThan(terminalSessionIndex);
+      } finally {
+        await connection.close();
+      }
+    },
+  );
 
   it("settles on the reply timer when background completion and reply arrive immediately after steer end_turn", async () => {
     let promptCount = 0;

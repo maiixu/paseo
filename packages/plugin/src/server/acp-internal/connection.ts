@@ -2366,15 +2366,19 @@ class AcpRuntime {
       included: true,
       publishedToolRow: true,
     });
-    if (clearsFallbackChunks) this.fallbackChunkIds.clear();
-    this.recordLastAssistantMessage(undefined);
-    this.replacedOpenToolIds.delete(snapshot.id);
     const isOpen = snapshot.status === "pending" || snapshot.status === "in_progress";
+    const isIdleWakeupTool =
+      this.idleWakeupOpenToolIds.has(snapshot.id) ||
+      (this.replayWindow === null &&
+        isOpen &&
+        !this.liveOpenToolIds.has(snapshot.id) &&
+        this.activePrompt === null);
+    if (clearsFallbackChunks) this.fallbackChunkIds.clear();
+    if (!isIdleWakeupTool) this.recordLastAssistantMessage(undefined);
+    this.replacedOpenToolIds.delete(snapshot.id);
     if (this.replayWindow === null) {
       if (isOpen) {
-        if (!this.liveOpenToolIds.has(snapshot.id) && this.activePrompt === null) {
-          this.idleWakeupOpenToolIds.add(snapshot.id);
-        }
+        if (isIdleWakeupTool) this.idleWakeupOpenToolIds.add(snapshot.id);
         this.liveOpenToolIds.add(snapshot.id);
       } else {
         this.liveOpenToolIds.delete(snapshot.id);
@@ -2389,17 +2393,18 @@ class AcpRuntime {
     for (const observer of this.observers) {
       this.runObserverSync("onToolCall", () => observer.onToolCall?.(snapshot));
     }
-    this.noteWireToolCall(wasOpenQualifying, isOpen, snapshot, wireSeq);
+    this.noteWireToolCall(wasOpenQualifying, isOpen, isIdleWakeupTool, snapshot, wireSeq);
   }
 
   private noteWireToolCall(
     wasOpenQualifying: boolean,
     isOpen: boolean,
+    isIdleWakeupTool: boolean,
     snapshot: AcpToolCallSnapshot,
     wireSeq: number,
   ): void {
     const active = this.activePrompt;
-    if (active && this.isPostWirePrompt(active, wireSeq)) {
+    if (active && !isIdleWakeupTool && this.isPostWirePrompt(active, wireSeq)) {
       active.hasPostPromptActivity = true;
     }
     const isOpenQualifying = this.isLiveQualifyingOpenTool(snapshot.id, snapshot);
@@ -2423,6 +2428,7 @@ class AcpRuntime {
       publishedToolRow,
     });
     const isOpen = snapshot.status === "pending" || snapshot.status === "in_progress";
+    const isIdleWakeupTool = this.idleWakeupOpenToolIds.has(snapshot.id);
     this.liveOpenToolIds.delete(snapshot.id);
     this.idleWakeupOpenToolIds.delete(snapshot.id);
     if (this.replayWindow === null) {
@@ -2438,7 +2444,7 @@ class AcpRuntime {
     }
     if (replacement.length > 0) {
       this.fallbackChunkIds.clear();
-      this.recordLastAssistantMessage(undefined);
+      if (!isIdleWakeupTool) this.recordLastAssistantMessage(undefined);
       for (const item of replacement) this.emitVendorTimelineItem(item);
     }
     this.noteDeferredToolTransition(wasOpenQualifying, false, false, snapshot, wireSeq);
@@ -2626,12 +2632,39 @@ class AcpRuntime {
     return result;
   }
 
+  private terminalizeIdleWakeupTools(state: "failed" | "canceled"): void {
+    if (this.idleWakeupOpenToolIds.size === 0) return;
+    let closedLiveTools = false;
+    for (const id of this.idleWakeupOpenToolIds) {
+      this.idleWakeupOpenToolIds.delete(id);
+      if (this.liveOpenToolIds.delete(id)) closedLiveTools = true;
+      const tool = this.toolCalls.get(id);
+      if (!tool || !tool.included || !tool.publishedToolRow) continue;
+      const snapshot = tool.presentation;
+      if (snapshot.status !== "pending" && snapshot.status !== "in_progress") continue;
+      const completed: AcpToolCallSnapshot = { ...snapshot, status: "failed" };
+      this.toolCalls.set(id, {
+        source: { ...tool.source, status: completed.status },
+        presentation: completed,
+        included: true,
+        publishedToolRow: true,
+      });
+      this.emit({
+        type: "timeline.item",
+        sessionId: this.options.boundarySessionId,
+        item: terminalToolItem(toolTimelineItem(snapshot), state),
+      });
+    }
+    if (closedLiveTools) this.deferredToolObserver?.notify();
+  }
+
   private handleUnexpectedExit(message: string, options?: { allowIdleReopen?: boolean }): void {
     if (this.closing || this.processFailed) return;
     this.processFailed = true;
     this.processFailureMessage = message;
     if (this.observers.length > 0) void this.closeObservers();
     const wasIdle = !this.hadWorkAtTransportClose && !this.hasPendingWork();
+    if (this.activePrompt === null) this.terminalizeIdleWakeupTools("failed");
     // A clean close lets the host reopen the session on the next prompt.
     if (
       options?.allowIdleReopen !== false &&
